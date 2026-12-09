@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Al Dhafra Platform · Relational DB Wireframe</title>
+    <!-- Font Awesome for icons (optional, used for table icons) -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            background: #f2f5f9;
+            font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+            padding: 2rem 1rem;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+        }
+
+        .diagram-container {
+            max-width: 1400px;
+            width: 100%;
+            background: #ffffff;
+            border-radius: 2rem;
+            box-shadow: 0 20px 40px -12px rgba(0, 20, 40, 0.25);
+            padding: 2rem 1.5rem 1.5rem 1.5rem;
+            position: relative;
+            transition: all 0.2s;
+        }
+
+        h1 {
+            font-size: 1.8rem;
+            font-weight: 600;
+            color: #0b2b4a;
+            margin-bottom: 0.25rem;
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            letter-spacing: -0.01em;
+        }
+
+        .subhead {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 2rem;
+            color: #4a5e72;
+            font-size: 0.9rem;
+            border-bottom: 1px solid #dbe3ec;
+            padding-bottom: 1rem;
+        }
+
+        .legend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 1.5rem;
+            font-size: 0.8rem;
+            background: #f8fafd;
+            padding: 0.4rem 1rem;
+            border-radius: 40px;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+        }
+
+        .legend-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 3px;
+        }
+
+        .legend-dot.pk { background: #1e6f9f; }
+        .legend-dot.fk { background: #b9582e; }
+        .legend-dot.core { background: #2a7f62; }
+
+        /* Schema grid */
+        .schema-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 1.5rem;
+            margin: 1.5rem 0 0.5rem 0;
+            align-items: start;
+        }
+
+        /* For smaller screens: fallback to 2 columns */
+        @media (max-width: 1100px) {
+            .schema-grid {
+                grid-template-columns: repeat(2, 1fr);
+            }
+        }
+        @media (max-width: 700px) {
+            .schema-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .table-card {
+            background: #ffffff;
+            border-radius: 1.25rem;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.03), 0 0 0 1px #e2eaf1;
+            overflow: hidden;
+            transition: transform 0.1s ease, box-shadow 0.2s;
+            break-inside: avoid;
+        }
+
+        .table-card:hover {
+            box-shadow: 0 8px 20px rgba(0, 30, 60, 0.08), 0 0 0 1px #b8c9db;
+        }
+
+        .table-header {
+            background: linear-gradient(145deg, #f9fcff, #f0f5fb);
+            padding: 0.9rem 1.2rem;
+            border-bottom: 1px solid #d9e2ec;
+            display: flex;
+            align-items: center;
+            gap: 0.6rem;
+            font-weight: 600;
+            color: #1d3b5c;
+            font-size: 0.95rem;
+            letter-spacing: 0.01em;
+        }
+
+        .table-header i {
+            color: #2c6b9e;
+            font-size: 1rem;
+        }
+
+        .table-body {
+            padding: 0.5rem 0;
+            font-size: 0.8rem;
+        }
+
+        .field-row {
+            display: flex;
+            align-items: center;
+            padding: 0.35rem 1.2rem;
+            border-bottom: 1px solid #f0f4fa;
+            font-family: 'SF Mono', 'Fira Code', monospace;
+        }
+
+        .field-row:last-child {
+            border-bottom: none;
+        }
+
+        .field-name {
+            flex: 1;
+            color: #183f60;
+            font-weight: 500;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .field-type {
+            color: #6a7f94;
+            font-size: 0.72rem;
+            background: #f1f6fc;
+            padding: 0.15rem 0.5rem;
+            border-radius: 20px;
+            margin-left: 0.5rem;
+            white-space: nowrap;
+        }
+
+        .badge-pk {
+            background: #1e6f9f;
+            color: white;
+            border-radius: 4px;
+            padding: 0.05rem 0.35rem;
+            font-size: 0.6rem;
+            font-weight: 600;
+            letter-spacing: 0.02em;
+            margin-right: 0.5rem;
+            text-transform: uppercase;
+        }
+
+        .badge-fk {
+            background: #b9582e;
+            color: white;
+            border-radius: 4px;
+            padding: 0.05rem 0.35rem;
+            font-size: 0.6rem;
+            font-weight: 600;
+            letter-spacing: 0.02em;
+            margin-right: 0.5rem;
+            text-transform: uppercase;
+        }
+
+        .fk-ref {
+            color: #b9582e;
+            font-weight: 500;
+            font-size: 0.7rem;
+            background: #fff2ec;
+            padding: 0.05rem 0.4rem;
+            border-radius: 12px;
+            margin-left: 0.6rem;
+        }
+
+        .connector-note {
+            margin-top: 2rem;
+            font-size: 0.8rem;
+            background: #eef5fa;
+            border-radius: 16px;
+            padding: 1rem 1.5rem;
+            color: #1d3b5c;
+            border-left: 6px solid #2a7f62;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .connector-note i {
+            color: #2a7f62;
+            margin-right: 0.5rem;
+        }
+
+        .relationship-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 1.2rem 2rem;
+            font-size: 0.78rem;
+            font-family: 'SF Mono', 'Fira Code', monospace;
+        }
+
+        .relationship-list span {
+            background: white;
+            padding: 0.2rem 0.8rem;
+            border-radius: 20px;
+            border: 1px solid #cbdae9;
+            color: #1e4d73;
+        }
+
+        .footer-note {
+            margin-top: 1rem;
+            font-size: 0.7rem;
+            color: #6b8ba5;
+            display: flex;
+            justify-content: flex-end;
+            align-items: center;
+            gap: 1rem;
+        }
+
+        .footer-note i {
+            color: #2a7f62;
+        }
+    </style>
+</head>
+<body>
+<div class="diagram-container">
+    <h1>
+        <i class="fas fa-database" style="color: #1e6f9f;"></i>
+        Al Dhafra Platform · Relational Schema
+    </h1>
+    <div class="subhead">
+        <div class="legend">
+            <div class="legend-item"><span class="legend-dot pk"></span> Primary Key</div>
+            <div class="legend-item"><span class="legend-dot fk"></span> Foreign Key</div>
+            <div class="legend-item"><span class="legend-dot core"></span> Core entity</div>
+        </div>
+        <div style="font-size:0.75rem; background:#f0f5fb; padding:0.2rem 1rem; border-radius:30px;">
+            <i class="fas fa-sync-alt" style="font-size:0.7rem;"></i> PostgreSQL · ACID · zero‑downtime ready
+        </div>
+    </div>
+
+    <!-- SCHEMA GRID: 8 tables placed in 4 columns (first row 4, second row 4) -->
+    <div class="schema-grid">
+
+        <!-- 1. User -->
+        <div class="table-card">
+            <div class="table-header">
+                <i class="fas fa-user-circle"></i> users
+                <span style="margin-left: auto; font-size:0.7rem; background:#e1edf9; padding:0.15rem 0.6rem; border-radius:20px; font-weight:400;">core</span>
+            </div>
+            <div class="table-body">
+                <div class="field-row"><span class="badge-pk">PK</span><span class="field-name">id</span><span class="field-type">UUID</span></div>
+                <div class="field-row"><span class="field-name">email</span><span class="field-type">VARCHAR(255)</span></div>
+                <div class="field-row"><span class="field-name">phone</span><span class="field-type">VARCHAR(20)</span></div>
+                <div class="field-row"><span class="field-name">role</span><span class="field-type">ENUM(visitor,vendor,admin)</span></div>
+                <div class="field-row"><span class="field-name">auth_provider_id</span><span class="field-type">VARCHAR(255)</span></div>
+                <div class="field-row"><span class="field-name">created_at</span><span class="field-type">TIMESTAMPTZ</span></div>
+            </div>
+        </div>
+
+        <!-- 2. Vendor -->
+        <div class="table-card">
+            <div class="table-header">
+                <i class="fas fa-store"></i> vendors
+                <span style="margin-left: auto; font-size:0.7rem; background:#e1edf9; padding:0.15rem 0.6rem; border-radius:20px; font-weight:400;">core</span>
+            </div>
+            <div class="table-body">
+                <div class="field-row"><span class="badge-pk">PK</span><span class="field-name">id</span><span class="field-type">UUID</span></div>
+                <div class="field-row"><span class="badge-fk">FK</span><span class="field-name">user_id</span><span class="fk-ref">→ users.id</span></div>
+                <div class="field-row"><span class="field-name">business_name</span><span class="field-type">VARCHAR(255)</span></div>
+                <div class="field-row"><span class="field-name">trade_license_url</span><span class="field-type">TEXT</span></div>
+                <div class="field-row"><span class="field-name">payout_account_id</span><span class="field-type">VARCHAR(255)</span></div>
+                <div class="field-row"><span class="field-name">status</span><span class="field-type">ENUM(pending,active,suspended)</span></div>
+            </div>
+        </div>
+
+        <!-- 3. Photo -->
+        <div class="table-card">
+            <div class="table-header">
+                <i class="fas fa-camera"></i> photos
+            </div>
+            <div class="table-body">
+                <div class="field-row"><span class="badge-pk">PK</span><span class="field-name">id</span><span class="field-type">UUID</span></div>
+                <div class="field-row"><span class="badge-fk">FK</span><span class="field-name">uploader_id</span><span class="fk-ref">→ users.id</span></div>
+                <div class="field-row"><span class="field-name">storage_url</span><span class="field-type">TEXT</span></div>
+                <div class="field-row"><span class="field-name">embedding_vector</span><span class="field-type">VECTOR(512)</span></div>
+                <div class="field-row"><span class="field-name">status</span><span class="field-type">ENUM(pending,approved,rejected,withdrawn)</span></div>
+                <div class="field-row"><span class="field-name">created_at</span><span class="field-type">TIMESTAMPTZ</span></div>
+            </div>
+        </div>
+
+        <!-- 4. Authorization -->
+        <div class="table-card">
+            <div class="table-header">
+                <i class="fas fa-file-signature"></i> authorizations
+            </div>
+            <div class="table-body">
+                <div class="field-row"><span class="badge-pk">PK</span><span class="field-name">id</span><span class="field-type">UUID</span></div>
+                <div class="field-row"><span class="badge-fk">FK</span><span class="field-name">photo_id</span><span class="fk-ref">→ photos.id</span></div>
+                <div class="field-row"><span class="badge-fk">FK</span><span class="field-name">user_id</span><span class="fk-ref">→ users.id</span></div>
+                <div class="field-row"><span class="field-name">authorized_at</span><span class="field-type">TIMESTAMPTZ</span></div>
+                <div class="field-row"><span class="field-name">withdrawn_at</span><span class="field-type">TIMESTAMPTZ</span></div>
+                <div class="field-row"><span class="field-name">status</span><span class="field-type">ENUM(active,withdrawn)</span></div>
+            </div>
+        </div>
+
+        <!-- 5. Product -->
+        <div class="table-card">
+            <div class="table-header">
+                <i class="fas fa-box"></i> products
+            </div>
+            <div class="table-body">
+                <div class="field-row"><span class="badge-pk">PK</span><span class="field-name">id</span><span class="field-type">UUID</span></div>
+                <div class="field-row"><span class="badge-fk">FK</span><span class="field-name">vendor_id</span><span class="fk-ref">→ vendors.id</span></div>
+                <div class="field-row"><span class="field-name">name</span><span class="field-type">VARCHAR(255)</span></div>
+                <div class="field-row"><span class="field-name">price</span><span class="field-type">DECIMAL(10,2)</span></div>
+                <div class="field-row"><span class="field-name">description</span><span class="field-type">TEXT</span></div>
+                <div class="field-row"><span class="field-name">status</span><span class="field-type">ENUM(active,draft,archived)</span></div>
+            </div>
+        </div>
+
+        <!-- 6. Payment -->
+        <div class="table-card">
+            <div class="table-header">
+                <i class="fas fa-credit-card"></i> payments
+            </div>
+            <div class="table-body">
+                <div class="field-row"><span class="badge-pk">PK</span><span class="field-name">id</span><span class="field-type">UUID</span></div>
+                <div class="field-row"><span class="badge-fk">FK</span><span class="field-name">buyer_id</span><span class="fk-ref">→ users.id</span></div>
+                <div class="field-row"><span class="field-name">total_amount</span><span class="field-type">DECIMAL(10,2)</span></div>
+                <div class="field-row"><span class="field-name">currency</span><span class="field-type">VARCHAR(3)</span></div>
+                <div class="field-row"><span class="field-name">status</span><span class="field-type">ENUM(pending,completed,failed)</span></div>
+                <div class="field-row"><span class="field-name">processor_txn_id</span><span class="field-type">VARCHAR(255)</span></div>
+                <div class="field-row"><span class="field-name">created_at</span><span class="field-type">TIMESTAMPTZ</span></div>
+            </div>
+        </div>
+
+        <!-- 7. Payout -->
+        <div class="table-card">
+            <div class="table-header">
+                <i class="fas fa-paper-plane"></i> payouts
+            </div>
+            <div class="table-body">
+                <div class="field-row"><span class="badge-pk">PK</span><span class="field-name">id</span><span class="field-type">UUID</span></div>
+                <div class="field-row"><span class="badge-fk">FK</span><span class="field-name">vendor_id</span><span class="fk-ref">→ vendors.id</span></div>
+                <div class="field-row"><span class="badge-fk">FK</span><span class="field-name">payment_id</span><span class="fk-ref">→ payments.id</span></div>
+                <div class="field-row"><span class="field-name">amount</span><span class="field-type">DECIMAL(10,2)</span></div>
+                <div class="field-row"><span class="field-name">status</span><span class="field-type">ENUM(pending,sent,failed)</span></div>
+                <div class="field-row"><span class="field-name">processor_transfer_id</span><span class="field-type">VARCHAR(255)</span></div>
+            </div>
+        </div>
+
+        <!-- 8. AuditEvent -->
+        <div class="table-card">
+            <div class="table-header">
+                <i class="fas fa-history"></i> audit_events
+                <span style="margin-left: auto; font-size:0.65rem; background:#e3f0e9; padding:0.15rem 0.6rem; border-radius:20px; font-weight:400;">append‑only</span>
+            </div>
+            <div class="table-body">
+                <div class="field-row"><span class="badge-pk">PK</span><span class="field-name">id</span><span class="field-type">BIGSERIAL</span></div>
+                <div class="field-row"><span class="badge-fk">FK</span><span class="field-name">user_id</span><span class="fk-ref">→ users.id</span></div>
+                <div class="field-row"><span class="field-name">event_type</span><span class="field-type">VARCHAR(50)</span></div>
+                <div class="field-row"><span class="field-name">entity_type</span><span class="field-type">VARCHAR(30)</span></div>
+                <div class="field-row"><span class="field-name">entity_id</span><span class="field-type">UUID</span></div>
+                <div class="field-row"><span class="field-name">timestamp</span><span class="field-type">TIMESTAMPTZ</span></div>
+                <div class="field-row"><span class="field-name">metadata</span><span class="field-type">JSONB</span></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- relationship summary -->
+    <div class="connector-note">
+        <div style="display: flex; align-items: center;">
+            <i class="fas fa-link"></i>
+            <strong style="margin-right: 0.75rem;">Key relationships:</strong>
+        </div>
+        <div class="relationship-list">
+            <span>users 1 → ∞ photos</span>
+            <span>users 1 → ∞ authorizations</span>
+            <span>users 1 → ∞ payments (buyer)</span>
+            <span>vendors 1 → ∞ products</span>
+            <span>vendors 1 → ∞ payouts</span>
+            <span>photos 1 → 1 authorizations</span>
+            <span>payments 1 → ∞ payouts</span>
+            <span>users 1 → ∞ audit_events</span>
+        </div>
+    </div>
+
+    <div class="footer-note">
+        <span><i class="fas fa-check-circle"></i> Referential integrity · FK constraints enforced</span>
+        <span><i class="fas fa-lock"></i> Row‑level security ready (Supabase)</span>
+        <span><i class="fas fa-bolt"></i> pgroll compatible</span>
+    </div>
+</div>
+</body>
+</html>

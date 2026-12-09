@@ -1,0 +1,884 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Al Dhafra · 24h Activity Loop</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: linear-gradient(145deg, #0b1a2b 0%, #1a2f42 100%);
+            font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 1.5rem;
+        }
+
+        .dashboard {
+            max-width: 1300px;
+            width: 100%;
+            background: rgba(18, 30, 45, 0.75);
+            backdrop-filter: blur(12px);
+            border-radius: 2.5rem;
+            padding: 1.8rem 2rem 2rem 2rem;
+            box-shadow: 0 30px 50px -20px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1.5rem;
+            color: #e6f0fa;
+        }
+
+        .header h1 {
+            font-weight: 500;
+            font-size: 1.5rem;
+            letter-spacing: -0.02em;
+            display: flex;
+            align-items: center;
+            gap: 0.6rem;
+            color: #ffffffd9;
+        }
+
+        .header h1 i {
+            color: #4db8ff;
+            font-size: 1.5rem;
+        }
+
+        .clock {
+            background: #0e1e2d;
+            padding: 0.4rem 1.2rem;
+            border-radius: 40px;
+            font-family: 'SF Mono', monospace;
+            font-size: 0.9rem;
+            color: #8bb9e0;
+            border: 1px solid #2b4868;
+            box-shadow: 0 0 15px #1e3a5a40;
+        }
+
+        .clock i {
+            margin-right: 0.4rem;
+            color: #4db8ff;
+        }
+
+        /* main simulation grid */
+        .sim-grid {
+            display: grid;
+            grid-template-columns: 1fr 1.2fr 1fr;
+            gap: 1.5rem;
+            margin: 1.8rem 0;
+            min-height: 440px;
+        }
+
+        /* each stage card */
+        .stage {
+            background: #111f2ecc;
+            backdrop-filter: blur(4px);
+            border-radius: 2rem;
+            padding: 1.4rem 1.2rem 1.2rem 1.2rem;
+            border: 1px solid #2d4a6b;
+            box-shadow: inset 0 1px 0 #ffffff0d, 0 10px 20px -10px #00000080;
+            display: flex;
+            flex-direction: column;
+            transition: border-color 0.3s, box-shadow 0.3s;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .stage.active {
+            border-color: #4db8ff80;
+            box-shadow: 0 0 25px #1e6f9f40, inset 0 1px 0 #ffffff1a;
+        }
+
+        .stage-label {
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: #6d94b8;
+            margin-bottom: 0.75rem;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-weight: 500;
+        }
+
+        .stage-label i {
+            color: #4db8ff;
+            font-size: 0.85rem;
+        }
+
+        .content-area {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            min-height: 200px;
+        }
+
+        /* photo polaroid */
+        .polaroid {
+            background: #f7faff;
+            border-radius: 16px;
+            padding: 12px 12px 18px 12px;
+            box-shadow: 0 12px 25px -8px #000000b0;
+            transform: rotate(-2deg);
+            width: 160px;
+            transition: all 0.4s ease;
+            border: 1px solid #ffffff40;
+        }
+
+        .polaroid.active {
+            transform: rotate(0deg) scale(1.02);
+            box-shadow: 0 0 25px #4db8ff60;
+        }
+
+        .photo-placeholder {
+            background: #24425e;
+            height: 110px;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #8bb9e0;
+            font-size: 1.8rem;
+            border: 2px dashed #3c648b;
+        }
+
+        .polaroid .caption {
+            font-size: 0.65rem;
+            color: #1d3b5c;
+            text-align: center;
+            margin-top: 8px;
+            font-family: 'SF Mono', monospace;
+            font-weight: 500;
+            letter-spacing: -0.01em;
+        }
+
+        /* vendor product cards */
+        .product-card {
+            background: #0b1825;
+            border-radius: 14px;
+            padding: 12px 14px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 8px;
+            border-left: 4px solid #2e5a7a;
+            transition: all 0.3s;
+            width: 100%;
+            opacity: 0.6;
+            transform: translateX(0);
+        }
+
+        .product-card.active {
+            opacity: 1;
+            border-left-color: #4db8ff;
+            background: #142b40;
+            transform: translateX(4px);
+            box-shadow: 0 0 15px #1e6f9f30;
+        }
+
+        .product-icon {
+            background: #1f3a52;
+            width: 36px;
+            height: 36px;
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1rem;
+            color: #7fb0dc;
+        }
+
+        .product-info {
+            flex: 1;
+        }
+
+        .product-name {
+            font-size: 0.85rem;
+            font-weight: 600;
+            color: #c9def5;
+        }
+
+        .product-meta {
+            font-size: 0.65rem;
+            color: #5f85a8;
+            display: flex;
+            gap: 10px;
+            margin-top: 2px;
+        }
+
+        .badge {
+            padding: 2px 8px;
+            border-radius: 20px;
+            font-size: 0.55rem;
+            font-weight: 600;
+            letter-spacing: 0.02em;
+            background: #2a4a66;
+            color: #b0d4f5;
+        }
+
+        /* sorting / classification animation */
+        .sorting-area {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            width: 100%;
+        }
+
+        .sort-bin {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            background: #0f1e2b;
+            border-radius: 40px;
+            padding: 6px 14px;
+            width: 100%;
+            border: 1px solid #24425e;
+            transition: all 0.3s;
+            opacity: 0.5;
+        }
+
+        .sort-bin.active {
+            opacity: 1;
+            border-color: #4db8ff;
+            background: #162e44;
+            box-shadow: 0 0 15px #1e6f9f30;
+        }
+
+        .bin-icon {
+            width: 28px;
+            height: 28px;
+            border-radius: 8px;
+            background: #1d3b5c;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #8bb9e0;
+            font-size: 0.8rem;
+        }
+
+        .bin-label {
+            font-size: 0.75rem;
+            color: #b8d1ea;
+            font-weight: 500;
+        }
+
+        .bin-count {
+            margin-left: auto;
+            font-family: 'SF Mono', monospace;
+            font-size: 0.7rem;
+            color: #4db8ff;
+            background: #0e1e2d;
+            padding: 2px 8px;
+            border-radius: 20px;
+        }
+
+        /* purchase animation */
+        .purchase-flow {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 12px;
+            width: 100%;
+        }
+
+        .buyer-avatar {
+            width: 48px;
+            height: 48px;
+            border-radius: 50%;
+            background: #1d3b5c;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #b8d1ea;
+            font-size: 1.2rem;
+            border: 2px solid #2e5a7a;
+            transition: all 0.3s;
+        }
+
+        .buyer-avatar.active {
+            border-color: #4db8ff;
+            box-shadow: 0 0 20px #1e6f9f60;
+        }
+
+        .payment-chip {
+            background: #0f1e2b;
+            border-radius: 40px;
+            padding: 8px 18px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            border: 1px solid #24425e;
+            font-size: 0.75rem;
+            color: #b8d1ea;
+            transition: all 0.3s;
+            opacity: 0.5;
+        }
+
+        .payment-chip.active {
+            opacity: 1;
+            border-color: #4db8ff;
+            background: #142b40;
+            box-shadow: 0 0 20px #1e6f9f30;
+        }
+
+        .payment-chip i {
+            color: #4db8ff;
+        }
+
+        .checkmark {
+            color: #2ecc71;
+            font-size: 0.9rem;
+            margin-left: 6px;
+        }
+
+        /* timeline / progress */
+        .timeline {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-top: 0.5rem;
+            padding: 0 0.5rem;
+            color: #6d94b8;
+            font-size: 0.7rem;
+            font-family: 'SF Mono', monospace;
+            position: relative;
+        }
+
+        .timeline-step {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 4px;
+            flex: 1;
+            transition: color 0.3s;
+        }
+
+        .timeline-step.active {
+            color: #4db8ff;
+        }
+
+        .timeline-step .dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #2e5a7a;
+            transition: all 0.3s;
+        }
+
+        .timeline-step.active .dot {
+            background: #4db8ff;
+            box-shadow: 0 0 12px #4db8ff;
+        }
+
+        .timeline-line {
+            position: absolute;
+            top: 4px;
+            left: 5%;
+            right: 5%;
+            height: 1px;
+            background: #1d3b5c;
+            z-index: 0;
+        }
+
+        .timeline-progress {
+            position: absolute;
+            top: 4px;
+            left: 5%;
+            height: 1px;
+            background: linear-gradient(90deg, #4db8ff, #1e6f9f);
+            z-index: 1;
+            transition: width 0.5s ease;
+            box-shadow: 0 0 8px #4db8ff;
+        }
+
+        /* status footer */
+        .status-footer {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 1.5rem;
+            background: #0a1620cc;
+            border-radius: 40px;
+            padding: 0.6rem 1.2rem;
+            border: 1px solid #1d3b5c;
+            font-size: 0.75rem;
+            color: #8bb9e0;
+        }
+
+        .status-message {
+            display: flex;
+            align-items: center;
+            gap: 0.6rem;
+            font-family: 'SF Mono', monospace;
+        }
+
+        .status-message i {
+            color: #4db8ff;
+            font-size: 0.9rem;
+        }
+
+        .progress-bar {
+            flex: 1;
+            height: 3px;
+            background: #1d3b5c;
+            border-radius: 10px;
+            margin-left: 1.5rem;
+            overflow: hidden;
+            max-width: 300px;
+        }
+
+        .progress-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #4db8ff, #1e6f9f);
+            width: 0%;
+            transition: width 0.3s ease;
+            border-radius: 10px;
+            box-shadow: 0 0 8px #4db8ff;
+        }
+
+        /* subtle glow keyframes */
+        @keyframes float {
+            0% { transform: translateY(0px); }
+            50% { transform: translateY(-4px); }
+            100% { transform: translateY(0px); }
+        }
+
+        .floating {
+            animation: float 3s infinite ease-in-out;
+        }
+
+        /* responsive */
+        @media (max-width: 900px) {
+            .sim-grid {
+                grid-template-columns: 1fr;
+                gap: 1rem;
+            }
+            .dashboard {
+                padding: 1.2rem;
+            }
+            .timeline-line {
+                display: none;
+            }
+        }
+    </style>
+</head>
+<body>
+<div class="dashboard">
+    <div class="header">
+        <h1>
+            <i class="fas fa-sync-alt"></i> Al Dhafra · 24h Activity Loop
+        </h1>
+        <div class="clock">
+            <i class="fas fa-clock"></i> <span id="clockDisplay">00:00</span> UTC+4
+        </div>
+    </div>
+
+    <!-- Main simulation grid -->
+    <div class="sim-grid">
+        <!-- STAGE 1: Visitor uploads photo -->
+        <div class="stage" id="stage1">
+            <div class="stage-label">
+                <i class="fas fa-camera"></i> 1 · Visitor upload
+            </div>
+            <div class="content-area">
+                <div class="polaroid" id="polaroid">
+                    <div class="photo-placeholder">
+                        <i class="fas fa-image"></i>
+                    </div>
+                    <div class="caption">#liwafest · visitor</div>
+                </div>
+                <div style="margin-top: 12px; font-size: 0.7rem; color: #6d94b8; text-align: center;">
+                    <i class="fas fa-check-circle" style="color:#2ecc71;"></i> authorized & revocable
+                </div>
+            </div>
+        </div>
+
+        <!-- STAGE 2: Vendor confirms & product introduced -->
+        <div class="stage" id="stage2">
+            <div class="stage-label">
+                <i class="fas fa-store"></i> 2 · Vendor introduction
+            </div>
+            <div class="content-area">
+                <div class="product-card" id="prod1">
+                    <div class="product-icon"><i class="fas fa-drumstick-bite"></i></div>
+                    <div class="product-info">
+                        <div class="product-name">Khalas Dates · 1kg</div>
+                        <div class="product-meta">
+                            <span class="badge">Al Dhafra Farms</span>
+                            <span>AED 38</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="product-card" id="prod2">
+                    <div class="product-icon"><i class="fas fa-jar"></i></div>
+                    <div class="product-info">
+                        <div class="product-name">Sidr Honey · 500g</div>
+                        <div class="product-meta">
+                            <span class="badge">Liwa Apiaries</span>
+                            <span>AED 72</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="product-card" id="prod3">
+                    <div class="product-icon"><i class="fas fa-leaf"></i></div>
+                    <div class="product-info">
+                        <div class="product-name">Palm-leaf Basket</div>
+                        <div class="product-meta">
+                            <span class="badge">Al Ghadeer Crafts</span>
+                            <span>AED 55</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- STAGE 3: Sorting & classification -->
+        <div class="stage" id="stage3">
+            <div class="stage-label">
+                <i class="fas fa-tags"></i> 3 · Sort & classify
+            </div>
+            <div class="content-area">
+                <div class="sorting-area">
+                    <div class="sort-bin" id="bin1">
+                        <div class="bin-icon"><i class="fas fa-calendar-alt"></i></div>
+                        <span class="bin-label">Dates & Honey</span>
+                        <span class="bin-count" id="count1">0</span>
+                    </div>
+                    <div class="sort-bin" id="bin2">
+                        <div class="bin-icon"><i class="fas fa-hands"></i></div>
+                        <span class="bin-label">Handicrafts</span>
+                        <span class="bin-count" id="count2">0</span>
+                    </div>
+                    <div class="sort-bin" id="bin3">
+                        <div class="bin-icon"><i class="fas fa-star"></i></div>
+                        <span class="bin-label">Featured</span>
+                        <span class="bin-count" id="count3">0</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- STAGE 4: Purchase (full width row) -->
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin-top: 0.5rem;">
+        <div class="stage" id="stage4">
+            <div class="stage-label">
+                <i class="fas fa-shopping-cart"></i> 4 · Random visitor purchase
+            </div>
+            <div class="content-area" style="min-height: 140px; flex-direction: row; gap: 20px; flex-wrap: wrap; justify-content: center;">
+                <div class="buyer-avatar" id="buyerAvatar">
+                    <i class="fas fa-user"></i>
+                </div>
+                <div style="display: flex; flex-direction: column; gap: 8px;">
+                    <div class="payment-chip" id="chip1">
+                        <i class="fas fa-credit-card"></i> Card · · · 4242
+                    </div>
+                    <div class="payment-chip" id="chip2">
+                        <i class="fas fa-mobile-alt"></i> Apple Pay
+                    </div>
+                    <div class="payment-chip" id="chip3">
+                        <i class="fas fa-check-circle" style="color: #2ecc71;"></i> Payment confirmed
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- extra info: payout / audit -->
+        <div class="stage" id="stage5">
+            <div class="stage-label">
+                <i class="fas fa-file-invoice"></i> 5 · Payout & audit
+            </div>
+            <div class="content-area" style="min-height: 140px; flex-direction: row; gap: 16px; flex-wrap: wrap; justify-content: center;">
+                <div style="background: #0f1e2b; border-radius: 14px; padding: 10px 14px; border: 1px solid #24425e; width: 100%; max-width: 200px;">
+                    <div style="font-size: 0.7rem; color: #6d94b8; margin-bottom: 4px;">Vendor payout</div>
+                    <div style="font-family: 'SF Mono', monospace; color: #b8d1ea; font-size: 0.9rem;">AED 42.50</div>
+                    <div style="font-size: 0.6rem; color: #4db8ff; margin-top: 2px;"><i class="fas fa-check-circle"></i> transferred</div>
+                </div>
+                <div style="background: #0f1e2b; border-radius: 14px; padding: 10px 14px; border: 1px solid #24425e; width: 100%; max-width: 200px;">
+                    <div style="font-size: 0.7rem; color: #6d94b8; margin-bottom: 4px;">Audit log</div>
+                    <div style="font-family: 'SF Mono', monospace; color: #8bb9e0; font-size: 0.65rem; line-height: 1.5;">
+                        • photo_uploaded<br>
+                        • vendor_confirmed<br>
+                        • payment_completed
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Timeline / progress -->
+    <div class="timeline">
+        <div class="timeline-line"></div>
+        <div class="timeline-progress" id="timelineProgress" style="width: 0%;"></div>
+        <div class="timeline-step" id="step1">
+            <div class="dot"></div>
+            <span>upload</span>
+        </div>
+        <div class="timeline-step" id="step2">
+            <div class="dot"></div>
+            <span>confirm</span>
+        </div>
+        <div class="timeline-step" id="step3">
+            <div class="dot"></div>
+            <span>classify</span>
+        </div>
+        <div class="timeline-step" id="step4">
+            <div class="dot"></div>
+            <span>purchase</span>
+        </div>
+        <div class="timeline-step" id="step5">
+            <div class="dot"></div>
+            <span>payout</span>
+        </div>
+    </div>
+
+    <!-- status footer -->
+    <div class="status-footer">
+        <div class="status-message">
+            <i class="fas fa-circle" style="font-size: 0.5rem; color: #2ecc71;"></i>
+            <span id="statusText">System idle · awaiting next cycle</span>
+        </div>
+        <div class="progress-bar">
+            <div class="progress-fill" id="progressFill" style="width: 0%;"></div>
+        </div>
+    </div>
+</div>
+
+<!-- Font Awesome for icons -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+
+<script>
+    (function() {
+        // DOM elements
+        const stage1 = document.getElementById('stage1');
+        const stage2 = document.getElementById('stage2');
+        const stage3 = document.getElementById('stage3');
+        const stage4 = document.getElementById('stage4');
+        const stage5 = document.getElementById('stage5');
+
+        const polaroid = document.getElementById('polaroid');
+        const prod1 = document.getElementById('prod1');
+        const prod2 = document.getElementById('prod2');
+        const prod3 = document.getElementById('prod3');
+
+        const bin1 = document.getElementById('bin1');
+        const bin2 = document.getElementById('bin2');
+        const bin3 = document.getElementById('bin3');
+        const count1 = document.getElementById('count1');
+        const count2 = document.getElementById('count2');
+        const count3 = document.getElementById('count3');
+
+        const buyerAvatar = document.getElementById('buyerAvatar');
+        const chip1 = document.getElementById('chip1');
+        const chip2 = document.getElementById('chip2');
+        const chip3 = document.getElementById('chip3');
+
+        const step1 = document.getElementById('step1');
+        const step2 = document.getElementById('step2');
+        const step3 = document.getElementById('step3');
+        const step4 = document.getElementById('step4');
+        const step5 = document.getElementById('step5');
+
+        const timelineProgress = document.getElementById('timelineProgress');
+        const progressFill = document.getElementById('progressFill');
+        const statusText = document.getElementById('statusText');
+        const clockDisplay = document.getElementById('clockDisplay');
+
+        // cycle variables
+        let cycleTime = 0;
+        const CYCLE_DURATION = 12000; // 12 seconds per full loop (simulating 24h fast)
+        let animationFrame = null;
+        let lastTimestamp = 0;
+
+        // Update the clock display (simulated 24h cycle)
+        function updateClock(progress) {
+            // progress from 0 to 1, map to 00:00 -> 23:59
+            const totalMinutes = Math.floor(progress * 24 * 60);
+            const hours = Math.floor(totalMinutes / 60) % 24;
+            const minutes = totalMinutes % 60;
+            clockDisplay.textContent = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+        }
+
+        // Reset all states
+        function resetAll() {
+            // stages
+            [stage1, stage2, stage3, stage4, stage5].forEach(s => s.classList.remove('active'));
+
+            // photo
+            polaroid.classList.remove('active');
+
+            // products
+            [prod1, prod2, prod3].forEach(p => p.classList.remove('active'));
+
+            // bins
+            [bin1, bin2, bin3].forEach(b => b.classList.remove('active'));
+            count1.textContent = '0';
+            count2.textContent = '0';
+            count3.textContent = '0';
+
+            // purchase
+            buyerAvatar.classList.remove('active');
+            [chip1, chip2, chip3].forEach(c => c.classList.remove('active'));
+
+            // timeline
+            [step1, step2, step3, step4, step5].forEach(s => s.classList.remove('active'));
+            timelineProgress.style.width = '0%';
+            progressFill.style.width = '0%';
+        }
+
+        // Main simulation loop
+        function simulate(timestamp) {
+            if (!lastTimestamp) lastTimestamp = timestamp;
+            const delta = timestamp - lastTimestamp;
+            lastTimestamp = timestamp;
+
+            // advance cycle time
+            cycleTime = (cycleTime + delta) % CYCLE_DURATION;
+            const progress = cycleTime / CYCLE_DURATION;
+
+            // update clock
+            updateClock(progress);
+
+            // determine active segment (0-1)
+            // segment 0: 0.0 - 0.2  (upload)
+            // segment 1: 0.2 - 0.4  (vendor confirm)
+            // segment 2: 0.4 - 0.6  (sorting)
+            // segment 3: 0.6 - 0.8  (purchase)
+            // segment 4: 0.8 - 1.0  (payout)
+
+            const seg = Math.floor(progress * 5); // 0..4
+            const segProgress = (progress * 5) % 1; // 0..1 within segment
+
+            // reset all every frame then activate based on seg (simplest reliable approach)
+            resetAll();
+
+            // --- segment 0: upload ---
+            if (seg === 0) {
+                stage1.classList.add('active');
+                polaroid.classList.add('active');
+                step1.classList.add('active');
+                statusText.textContent = 'Visitor uploads photo · authorization captured';
+                progressFill.style.width = (segProgress * 100) + '%';
+                timelineProgress.style.width = (progress * 100) + '%';
+            }
+            // --- segment 1: vendor confirm ---
+            else if (seg === 1) {
+                stage1.classList.add('active');
+                stage2.classList.add('active');
+                polaroid.classList.add('active');
+                prod1.classList.add('active');
+                step1.classList.add('active');
+                step2.classList.add('active');
+                statusText.textContent = 'Vendor confirms photo · product introduced';
+                progressFill.style.width = (segProgress * 100) + '%';
+                timelineProgress.style.width = (progress * 100) + '%';
+            }
+            // --- segment 2: sorting ---
+            else if (seg === 2) {
+                stage1.classList.add('active');
+                stage2.classList.add('active');
+                stage3.classList.add('active');
+                polaroid.classList.add('active');
+                prod1.classList.add('active');
+                prod2.classList.add('active');
+                prod3.classList.add('active');
+                step1.classList.add('active');
+                step2.classList.add('active');
+                step3.classList.add('active');
+                // animate counts
+                const c1 = Math.floor(segProgress * 12);
+                const c2 = Math.floor(segProgress * 8);
+                const c3 = Math.floor(segProgress * 5);
+                count1.textContent = c1;
+                count2.textContent = c2;
+                count3.textContent = c3;
+                if (segProgress > 0.2) bin1.classList.add('active');
+                if (segProgress > 0.5) bin2.classList.add('active');
+                if (segProgress > 0.7) bin3.classList.add('active');
+                statusText.textContent = 'Sorting & classification · categories updated';
+                progressFill.style.width = (segProgress * 100) + '%';
+                timelineProgress.style.width = (progress * 100) + '%';
+            }
+            // --- segment 3: purchase ---
+            else if (seg === 3) {
+                stage1.classList.add('active');
+                stage2.classList.add('active');
+                stage3.classList.add('active');
+                stage4.classList.add('active');
+                polaroid.classList.add('active');
+                prod1.classList.add('active');
+                prod2.classList.add('active');
+                prod3.classList.add('active');
+                bin1.classList.add('active');
+                bin2.classList.add('active');
+                bin3.classList.add('active');
+                count1.textContent = '12';
+                count2.textContent = '8';
+                count3.textContent = '5';
+                step1.classList.add('active');
+                step2.classList.add('active');
+                step3.classList.add('active');
+                step4.classList.add('active');
+                // animate buyer
+                if (segProgress > 0.1) buyerAvatar.classList.add('active');
+                if (segProgress > 0.3) chip1.classList.add('active');
+                if (segProgress > 0.6) chip2.classList.add('active');
+                if (segProgress > 0.85) chip3.classList.add('active');
+                statusText.textContent = 'Random visitor purchase · payment processing';
+                progressFill.style.width = (segProgress * 100) + '%';
+                timelineProgress.style.width = (progress * 100) + '%';
+            }
+            // --- segment 4: payout & audit ---
+            else if (seg === 4) {
+                stage1.classList.add('active');
+                stage2.classList.add('active');
+                stage3.classList.add('active');
+                stage4.classList.add('active');
+                stage5.classList.add('active');
+                polaroid.classList.add('active');
+                prod1.classList.add('active');
+                prod2.classList.add('active');
+                prod3.classList.add('active');
+                bin1.classList.add('active');
+                bin2.classList.add('active');
+                bin3.classList.add('active');
+                count1.textContent = '12';
+                count2.textContent = '8';
+                count3.textContent = '5';
+                step1.classList.add('active');
+                step2.classList.add('active');
+                step3.classList.add('active');
+                step4.classList.add('active');
+                step5.classList.add('active');
+                buyerAvatar.classList.add('active');
+                chip1.classList.add('active');
+                chip2.classList.add('active');
+                chip3.classList.add('active');
+                statusText.textContent = 'Payout sent · audit trail recorded';
+                progressFill.style.width = (segProgress * 100) + '%';
+                timelineProgress.style.width = (progress * 100) + '%';
+            }
+
+            animationFrame = requestAnimationFrame(simulate);
+        }
+
+        // start the loop
+        animationFrame = requestAnimationFrame(simulate);
+    })();
+</script>
+</body>
+</html>

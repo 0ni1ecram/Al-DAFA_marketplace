@@ -1,0 +1,901 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Al Dhafra · Local Harvest</title>
+    <!-- Fonts & Icons -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        :root {
+            /* ── Core palette ── */
+            --date-brown: #5e3a2b;       /* deep date syrup */
+            --beige: #f1e7d9;            /* soft sand */
+            --sand-brown: #d9c5a7;       /* warm sand */
+            --karak-brown: #a47148;      /* karak tea */
+            --green-touch: #4b6f4e;      /* desert palm */
+            --rock-grey: #8f8b84;        /* mountain rock */
+            --light-bg: #fcf8f2;         /* extra light beige */
+            --card-bg: #ffffffd9;
+            --shadow-sm: 0 8px 20px -6px rgba(60, 40, 25, 0.12);
+            --shadow-md: 0 16px 30px -8px rgba(60, 40, 25, 0.18);
+            --border-subtle: #e2d4c4;
+            --text-dark: #2e241d;
+            --text-muted: #6b5b4e;
+        }
+
+        body {
+            background: var(--beige);
+            font-family: 'Inter', system-ui, sans-serif;
+            color: var(--text-dark);
+            line-height: 1.5;
+            padding: 1.5rem;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        /* ── main container ── */
+        .app {
+            max-width: 1360px;
+            width: 100%;
+            background: var(--light-bg);
+            border-radius: 2.5rem;
+            box-shadow: var(--shadow-md), 0 0 0 1px #ffffff80 inset;
+            padding: 2rem 2rem 1.5rem 2rem;
+            transition: all 0.2s;
+        }
+
+        /* ── header / nav ── */
+        .top-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 2.2rem;
+            flex-wrap: wrap;
+            gap: 1.2rem;
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+        }
+
+        .brand-icon {
+            background: var(--date-brown);
+            width: 44px;
+            height: 44px;
+            border-radius: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--beige);
+            font-size: 1.4rem;
+            box-shadow: 0 8px 14px -6px #5e3a2b60;
+        }
+
+        .brand-name {
+            font-weight: 700;
+            font-size: 1.4rem;
+            letter-spacing: -0.02em;
+            color: var(--date-brown);
+        }
+
+        .brand-name span {
+            color: var(--green-touch);
+            font-weight: 500;
+        }
+
+        .nav-links {
+            display: flex;
+            gap: 2rem;
+            font-weight: 500;
+            color: var(--text-muted);
+            font-size: 0.95rem;
+        }
+
+        .nav-links a {
+            text-decoration: none;
+            color: inherit;
+            transition: color 0.2s;
+            position: relative;
+        }
+
+        .nav-links a.active {
+            color: var(--date-brown);
+            font-weight: 600;
+        }
+
+        .nav-links a.active::after {
+            content: '';
+            position: absolute;
+            bottom: -6px;
+            left: 0;
+            width: 100%;
+            height: 3px;
+            background: var(--karak-brown);
+            border-radius: 10px;
+        }
+
+        .nav-links a:hover {
+            color: var(--date-brown);
+        }
+
+        .user-actions {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+        }
+
+        .icon-btn {
+            background: white;
+            border: 1px solid var(--border-subtle);
+            width: 42px;
+            height: 42px;
+            border-radius: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--karak-brown);
+            font-size: 1.1rem;
+            cursor: pointer;
+            transition: all 0.2s;
+            box-shadow: 0 2px 6px #00000008;
+        }
+
+        .icon-btn:hover {
+            background: var(--sand-brown);
+            color: var(--date-brown);
+            border-color: var(--karak-brown);
+        }
+
+        .avatar {
+            width: 44px;
+            height: 44px;
+            border-radius: 14px;
+            background: var(--karak-brown);
+            color: var(--beige);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 600;
+            font-size: 1.2rem;
+            border: 2px solid var(--sand-brown);
+            cursor: pointer;
+        }
+
+        /* ── hero banner ── */
+        .hero {
+            background: linear-gradient(105deg, var(--date-brown) 0%, #7a4f38 100%);
+            border-radius: 2rem;
+            padding: 2.2rem 2.5rem;
+            color: var(--beige);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 2.5rem;
+            box-shadow: var(--shadow-sm);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .hero::after {
+            content: '🌴';
+            position: absolute;
+            right: 2rem;
+            bottom: -1rem;
+            font-size: 8rem;
+            opacity: 0.08;
+            color: var(--beige);
+            transform: rotate(10deg);
+            pointer-events: none;
+        }
+
+        .hero-text h2 {
+            font-weight: 600;
+            font-size: 1.8rem;
+            letter-spacing: -0.02em;
+            margin-bottom: 0.4rem;
+        }
+
+        .hero-text p {
+            font-size: 0.95rem;
+            color: #f1e7d9cc;
+            max-width: 500px;
+        }
+
+        .hero-badge {
+            background: var(--green-touch);
+            padding: 0.6rem 1.4rem;
+            border-radius: 40px;
+            font-weight: 600;
+            font-size: 0.85rem;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            color: white;
+            box-shadow: 0 6px 14px -4px #1e3a1e80;
+            white-space: nowrap;
+        }
+
+        /* ── photo strip / visual upload ── */
+        .section-title {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin: 2rem 0 1.2rem 0;
+        }
+
+        .section-title h3 {
+            font-weight: 600;
+            font-size: 1.25rem;
+            color: var(--date-brown);
+            display: flex;
+            align-items: center;
+            gap: 0.6rem;
+        }
+
+        .section-title h3 i {
+            color: var(--karak-brown);
+        }
+
+        .section-title a {
+            color: var(--karak-brown);
+            text-decoration: none;
+            font-weight: 500;
+            font-size: 0.9rem;
+            display: flex;
+            align-items: center;
+            gap: 0.3rem;
+        }
+
+        .photo-strip {
+            display: flex;
+            gap: 1rem;
+            overflow-x: auto;
+            padding: 0.5rem 0.2rem 1rem 0.2rem;
+            scrollbar-width: thin;
+            scrollbar-color: var(--sand-brown) var(--beige);
+        }
+
+        .photo-strip::-webkit-scrollbar {
+            height: 6px;
+        }
+
+        .photo-strip::-webkit-scrollbar-thumb {
+            background: var(--sand-brown);
+            border-radius: 10px;
+        }
+
+        .visitor-photo {
+            flex: 0 0 auto;
+            width: 160px;
+            background: white;
+            border-radius: 18px;
+            padding: 0.8rem 0.8rem 1rem 0.8rem;
+            box-shadow: var(--shadow-sm);
+            border: 1px solid var(--border-subtle);
+            transition: transform 0.2s;
+            cursor: pointer;
+            transform: rotate(0deg);
+        }
+
+        .visitor-photo:hover {
+            transform: translateY(-4px) rotate(-1deg);
+            border-color: var(--karak-brown);
+        }
+
+        .visitor-photo .img-placeholder {
+            background: var(--sand-brown);
+            height: 110px;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--date-brown);
+            font-size: 2rem;
+            margin-bottom: 0.6rem;
+            background-image: linear-gradient(145deg, #e4d4c0, #d9c5a7);
+        }
+
+        .visitor-photo .photo-meta {
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .visitor-photo .photo-meta i {
+            color: var(--green-touch);
+        }
+
+        .tag-verified {
+            background: var(--green-touch);
+            color: white;
+            padding: 0.15rem 0.6rem;
+            border-radius: 20px;
+            font-size: 0.55rem;
+            font-weight: 600;
+            letter-spacing: 0.02em;
+        }
+
+        /* ── product grid ── */
+        .product-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+            gap: 1.6rem;
+            margin: 1.5rem 0 1rem 0;
+        }
+
+        .product-card {
+            background: white;
+            border-radius: 1.6rem;
+            padding: 1rem 1rem 1.2rem 1rem;
+            box-shadow: var(--shadow-sm);
+            border: 1px solid var(--border-subtle);
+            transition: all 0.25s;
+            display: flex;
+            flex-direction: column;
+            cursor: pointer;
+        }
+
+        .product-card:hover {
+            transform: translateY(-6px);
+            box-shadow: var(--shadow-md);
+            border-color: var(--karak-brown);
+        }
+
+        .product-img {
+            background: var(--sand-brown);
+            height: 150px;
+            border-radius: 1.2rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 2.8rem;
+            color: var(--date-brown);
+            margin-bottom: 0.9rem;
+            background-image: linear-gradient(145deg, #e4d4c0, #cdb69a);
+            position: relative;
+        }
+
+        .product-img .visitor-badge {
+            position: absolute;
+            bottom: 8px;
+            right: 8px;
+            background: var(--date-brown);
+            color: var(--beige);
+            font-size: 0.55rem;
+            padding: 0.2rem 0.6rem;
+            border-radius: 20px;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 0.2rem;
+            opacity: 0.9;
+        }
+
+        .product-vendor {
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+            display: flex;
+            align-items: center;
+            gap: 0.3rem;
+            margin-bottom: 0.2rem;
+        }
+
+        .product-vendor i {
+            color: var(--green-touch);
+            font-size: 0.6rem;
+        }
+
+        .product-name {
+            font-weight: 600;
+            font-size: 1.05rem;
+            color: var(--date-brown);
+            margin-bottom: 0.2rem;
+        }
+
+        .product-price {
+            font-weight: 700;
+            color: var(--karak-brown);
+            font-size: 1.1rem;
+            margin-top: auto;
+            padding-top: 0.6rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .product-price span {
+            font-weight: 400;
+            font-size: 0.7rem;
+            color: var(--rock-grey);
+        }
+
+        .add-to-cart {
+            background: var(--green-touch);
+            border: none;
+            color: white;
+            width: 34px;
+            height: 34px;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: background 0.2s;
+            box-shadow: 0 6px 12px -6px #2f4a2f;
+        }
+
+        .add-to-cart:hover {
+            background: #3f5c42;
+        }
+
+        /* ── categories / filters ── */
+        .filter-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.7rem;
+            margin: 1rem 0 1.8rem 0;
+        }
+
+        .filter-chip {
+            background: white;
+            border: 1px solid var(--border-subtle);
+            padding: 0.5rem 1.2rem;
+            border-radius: 40px;
+            font-size: 0.8rem;
+            font-weight: 500;
+            color: var(--text-muted);
+            cursor: pointer;
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+        }
+
+        .filter-chip i {
+            font-size: 0.7rem;
+            color: var(--karak-brown);
+        }
+
+        .filter-chip.active {
+            background: var(--date-brown);
+            border-color: var(--date-brown);
+            color: var(--beige);
+        }
+
+        .filter-chip.active i {
+            color: var(--sand-brown);
+        }
+
+        .filter-chip:hover {
+            border-color: var(--karak-brown);
+            background: var(--sand-brown);
+            color: var(--date-brown);
+        }
+
+        /* ── bottom bar / cart ── */
+        .bottom-nav {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-top: 2.5rem;
+            padding-top: 1.2rem;
+            border-top: 1px solid var(--border-subtle);
+        }
+
+        .cart-summary {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+            background: white;
+            padding: 0.6rem 1.2rem 0.6rem 1.6rem;
+            border-radius: 40px;
+            border: 1px solid var(--border-subtle);
+            box-shadow: 0 4px 10px #00000006;
+        }
+
+        .cart-summary .icon {
+            color: var(--date-brown);
+            font-size: 1.1rem;
+        }
+
+        .cart-summary .amount {
+            font-weight: 700;
+            color: var(--date-brown);
+        }
+
+        .cart-summary .count {
+            background: var(--green-touch);
+            color: white;
+            border-radius: 40px;
+            padding: 0.1rem 0.7rem;
+            font-size: 0.75rem;
+            font-weight: 600;
+        }
+
+        .btn-primary {
+            background: var(--date-brown);
+            border: none;
+            color: var(--beige);
+            padding: 0.8rem 2rem;
+            border-radius: 40px;
+            font-weight: 600;
+            font-size: 0.9rem;
+            cursor: pointer;
+            transition: background 0.2s, transform 0.1s;
+            display: flex;
+            align-items: center;
+            gap: 0.6rem;
+            box-shadow: 0 12px 20px -10px #5e3a2b80;
+        }
+
+        .btn-primary:hover {
+            background: #4a2c20;
+            transform: scale(1.02);
+        }
+
+        .footer-note {
+            text-align: center;
+            margin-top: 1.5rem;
+            font-size: 0.65rem;
+            color: var(--rock-grey);
+            letter-spacing: 0.02em;
+            display: flex;
+            justify-content: center;
+            gap: 1.5rem;
+            flex-wrap: wrap;
+        }
+
+        .footer-note i {
+            color: var(--green-touch);
+            margin-right: 0.2rem;
+        }
+
+        /* small responsive */
+        @media (max-width: 700px) {
+            .app {
+                padding: 1.2rem;
+            }
+            .hero {
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 1rem;
+                padding: 1.5rem;
+            }
+            .nav-links {
+                display: none;
+            }
+            .brand-name {
+                font-size: 1.2rem;
+            }
+            .product-grid {
+                grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+            }
+        }
+
+        /* interactive micro-interactions */
+        .icon-btn:active, .add-to-cart:active, .btn-primary:active {
+            transform: scale(0.96);
+        }
+
+        .cart-summary .count {
+            transition: transform 0.2s;
+        }
+
+        .cart-summary .count.bump {
+            transform: scale(1.3);
+        }
+    </style>
+</head>
+<body>
+<div class="app">
+    <!-- ── TOP NAVIGATION ── -->
+    <div class="top-bar">
+        <div class="brand">
+            <div class="brand-icon">
+                <i class="fas fa-leaf"></i>
+            </div>
+            <div class="brand-name">Al Dhafra <span>Harvest</span></div>
+        </div>
+        <div class="nav-links">
+            <a href="#" class="active">Marketplace</a>
+            <a href="#">Stories</a>
+            <a href="#">Vendors</a>
+            <a href="#">My Photos</a>
+        </div>
+        <div class="user-actions">
+            <button class="icon-btn" id="searchBtn" title="Search">
+                <i class="fas fa-search"></i>
+            </button>
+            <button class="icon-btn" id="cartBtn" title="Cart">
+                <i class="fas fa-shopping-bag"></i>
+            </button>
+            <div class="avatar" id="userAvatar">S</div>
+        </div>
+    </div>
+
+    <!-- ── HERO ── -->
+    <div class="hero">
+        <div class="hero-text">
+            <h2>From the dunes to your door.</h2>
+            <p>Real photos from Liwa Festival. Real producers from Al Dhafra. Every purchase carries a story.</p>
+        </div>
+        <div class="hero-badge">
+            <i class="fas fa-camera"></i> 2,400+ visitor photos
+        </div>
+    </div>
+
+    <!-- ── VISITOR PHOTO STRIP ── -->
+    <div class="section-title">
+        <h3><i class="fas fa-images"></i> Visitor snapshots</h3>
+        <a href="#">View all <i class="fas fa-arrow-right"></i></a>
+    </div>
+    <div class="photo-strip">
+        <div class="visitor-photo" data-vendor="Al Dhafra Farms">
+            <div class="img-placeholder"><i class="fas fa-camera"></i></div>
+            <div class="photo-meta">
+                <span>#liwafest</span>
+                <span class="tag-verified"><i class="fas fa-check-circle"></i> verified</span>
+            </div>
+        </div>
+        <div class="visitor-photo" data-vendor="Liwa Apiaries">
+            <div class="img-placeholder"><i class="fas fa-camera"></i></div>
+            <div class="photo-meta">
+                <span>#liwafest</span>
+                <span class="tag-verified"><i class="fas fa-check-circle"></i> verified</span>
+            </div>
+        </div>
+        <div class="visitor-photo" data-vendor="Al Ghadeer Crafts">
+            <div class="img-placeholder"><i class="fas fa-camera"></i></div>
+            <div class="photo-meta">
+                <span>#liwafest</span>
+                <span class="tag-verified"><i class="fas fa-check-circle"></i> verified</span>
+            </div>
+        </div>
+        <div class="visitor-photo" data-vendor="Al Dhafra Farms">
+            <div class="img-placeholder"><i class="fas fa-camera"></i></div>
+            <div class="photo-meta">
+                <span>#liwafest</span>
+                <span class="tag-verified"><i class="fas fa-check-circle"></i> verified</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- ── FILTERS ── -->
+    <div class="section-title">
+        <h3><i class="fas fa-filter"></i> Explore local</h3>
+    </div>
+    <div class="filter-row">
+        <div class="filter-chip active" data-filter="all"><i class="fas fa-th-large"></i> All</div>
+        <div class="filter-chip" data-filter="dates"><i class="fas fa-drumstick-bite"></i> Dates</div>
+        <div class="filter-chip" data-filter="honey"><i class="fas fa-jar"></i> Honey</div>
+        <div class="filter-chip" data-filter="crafts"><i class="fas fa-hands"></i> Crafts</div>
+        <div class="filter-chip" data-filter="featured"><i class="fas fa-star"></i> Featured</div>
+    </div>
+
+    <!-- ── PRODUCT GRID ── -->
+    <div class="product-grid">
+        <!-- product 1 -->
+        <div class="product-card" data-category="dates" data-vendor="Al Dhafra Farms">
+            <div class="product-img">
+                <i class="fas fa-drumstick-bite"></i>
+                <span class="visitor-badge"><i class="fas fa-camera"></i> visitor photo</span>
+            </div>
+            <div class="product-vendor"><i class="fas fa-leaf"></i> Al Dhafra Farms</div>
+            <div class="product-name">Khalas Dates · 1kg</div>
+            <div class="product-price">
+                AED 38 <span>per box</span>
+                <button class="add-to-cart" onclick="addToCart(this)"><i class="fas fa-plus"></i></button>
+            </div>
+        </div>
+
+        <!-- product 2 -->
+        <div class="product-card" data-category="honey" data-vendor="Liwa Apiaries">
+            <div class="product-img">
+                <i class="fas fa-jar"></i>
+                <span class="visitor-badge"><i class="fas fa-camera"></i> visitor photo</span>
+            </div>
+            <div class="product-vendor"><i class="fas fa-leaf"></i> Liwa Apiaries</div>
+            <div class="product-name">Sidr Honey · 500g</div>
+            <div class="product-price">
+                AED 72 <span>per jar</span>
+                <button class="add-to-cart" onclick="addToCart(this)"><i class="fas fa-plus"></i></button>
+            </div>
+        </div>
+
+        <!-- product 3 -->
+        <div class="product-card" data-category="crafts" data-vendor="Al Ghadeer Crafts">
+            <div class="product-img">
+                <i class="fas fa-leaf"></i>
+                <span class="visitor-badge"><i class="fas fa-camera"></i> visitor photo</span>
+            </div>
+            <div class="product-vendor"><i class="fas fa-leaf"></i> Al Ghadeer Crafts</div>
+            <div class="product-name">Palm-leaf Basket</div>
+            <div class="product-price">
+                AED 55 <span>handmade</span>
+                <button class="add-to-cart" onclick="addToCart(this)"><i class="fas fa-plus"></i></button>
+            </div>
+        </div>
+
+        <!-- product 4 -->
+        <div class="product-card" data-category="dates" data-vendor="Al Dhafra Farms">
+            <div class="product-img">
+                <i class="fas fa-drumstick-bite"></i>
+                <span class="visitor-badge"><i class="fas fa-camera"></i> visitor photo</span>
+            </div>
+            <div class="product-vendor"><i class="fas fa-leaf"></i> Al Dhafra Farms</div>
+            <div class="product-name">Dabbas Dates · 1kg</div>
+            <div class="product-price">
+                AED 42 <span>per box</span>
+                <button class="add-to-cart" onclick="addToCart(this)"><i class="fas fa-plus"></i></button>
+            </div>
+        </div>
+
+        <!-- product 5 -->
+        <div class="product-card" data-category="featured" data-vendor="Liwa Apiaries">
+            <div class="product-img">
+                <i class="fas fa-star"></i>
+                <span class="visitor-badge"><i class="fas fa-camera"></i> visitor photo</span>
+            </div>
+            <div class="product-vendor"><i class="fas fa-leaf"></i> Liwa Apiaries</div>
+            <div class="product-name">Samar Honey · 500g</div>
+            <div class="product-price">
+                AED 68 <span>per jar</span>
+                <button class="add-to-cart" onclick="addToCart(this)"><i class="fas fa-plus"></i></button>
+            </div>
+        </div>
+
+        <!-- product 6 -->
+        <div class="product-card" data-category="crafts" data-vendor="Al Ghadeer Crafts">
+            <div class="product-img">
+                <i class="fas fa-hands"></i>
+                <span class="visitor-badge"><i class="fas fa-camera"></i> visitor photo</span>
+            </div>
+            <div class="product-vendor"><i class="fas fa-leaf"></i> Al Ghadeer Crafts</div>
+            <div class="product-name">Woven Mat</div>
+            <div class="product-price">
+                AED 95 <span>handmade</span>
+                <button class="add-to-cart" onclick="addToCart(this)"><i class="fas fa-plus"></i></button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ── BOTTOM BAR ── -->
+    <div class="bottom-nav">
+        <div class="cart-summary">
+            <i class="fas fa-shopping-bag icon"></i>
+            <span class="amount">AED 0</span>
+            <span class="count" id="cartCount">0</span>
+        </div>
+        <button class="btn-primary" id="checkoutBtn">
+            <i class="fas fa-arrow-right"></i> Proceed to checkout
+        </button>
+    </div>
+
+    <!-- ── FOOTER ── -->
+    <div class="footer-note">
+        <span><i class="fas fa-check-circle"></i> All photos authorized & revocable</span>
+        <span><i class="fas fa-shield-alt"></i> PCI-DSS compliant payments</span>
+        <span><i class="fas fa-truck"></i> Local delivery available</span>
+    </div>
+</div>
+
+<script>
+    // ── CART STATE ──
+    let cartTotal = 0;
+    let cartItems = 0;
+
+    // DOM refs
+    const cartCountEl = document.getElementById('cartCount');
+    const cartAmountEl = document.querySelector('.cart-summary .amount');
+
+    // ── ADD TO CART ──
+    function addToCart(button) {
+        // get price from the product card
+        const card = button.closest('.product-card');
+        const priceText = card.querySelector('.product-price').childNodes[0].textContent.trim();
+        // extract number from "AED 38"
+        const price = parseFloat(priceText.replace('AED', '').trim());
+
+        cartTotal += price;
+        cartItems += 1;
+
+        // update UI
+        cartCountEl.textContent = cartItems;
+        cartAmountEl.textContent = `AED ${cartTotal.toFixed(2)}`;
+
+        // micro-interaction
+        cartCountEl.classList.add('bump');
+        setTimeout(() => cartCountEl.classList.remove('bump'), 200);
+
+        // optional: animate button
+        button.style.transform = 'scale(0.85)';
+        setTimeout(() => button.style.transform = 'scale(1)', 120);
+    }
+
+    // ── FILTER CHIPS (visual only) ──
+    document.querySelectorAll('.filter-chip').forEach(chip => {
+        chip.addEventListener('click', function() {
+            // remove active from all
+            document.querySelectorAll('.filter-chip').forEach(c => c.classList.remove('active'));
+            this.classList.add('active');
+
+            // simple visual filter simulation (just to show interaction)
+            const filter = this.dataset.filter;
+            document.querySelectorAll('.product-card').forEach(card => {
+                if (filter === 'all' || card.dataset.category === filter) {
+                    card.style.display = 'flex';
+                    card.style.opacity = '0.6';
+                    setTimeout(() => card.style.opacity = '1', 50);
+                } else {
+                    card.style.display = 'none';
+                }
+            });
+        });
+    });
+
+    // ── SEARCH BUTTON (demo) ──
+    document.getElementById('searchBtn').addEventListener('click', () => {
+        alert('Search coming soon — browse our curated local harvest.');
+    });
+
+    // ── CART BUTTON (demo) ──
+    document.getElementById('cartBtn').addEventListener('click', () => {
+        alert(`Your cart has ${cartItems} item(s) totalling AED ${cartTotal.toFixed(2)}.`);
+    });
+
+    // ── CHECKOUT (demo) ──
+    document.getElementById('checkoutBtn').addEventListener('click', () => {
+        if (cartItems === 0) {
+            alert('Your cart is empty. Add some local treasures first!');
+        } else {
+            alert(`Proceeding to checkout with ${cartItems} item(s) — AED ${cartTotal.toFixed(2)}`);
+        }
+    });
+
+    // ── AVATAR (demo) ──
+    document.getElementById('userAvatar').addEventListener('click', () => {
+        alert('Logged in as visitor · your photo contributions are active.');
+    });
+
+    // ── VISITOR PHOTO CLICK (shows vendor info) ──
+    document.querySelectorAll('.visitor-photo').forEach(photo => {
+        photo.addEventListener('click', function() {
+            const vendor = this.dataset.vendor || 'Al Dhafra producer';
+            alert(`This visitor photo was matched to: ${vendor}. Vendor has confirmed display.`);
+        });
+    });
+
+    // ── RANDOM PRODUCT HIGHLIGHT (idle animation) ──
+    setInterval(() => {
+        const cards = document.querySelectorAll('.product-card');
+        if (cards.length) {
+            const randomCard = cards[Math.floor(Math.random() * cards.length)];
+            randomCard.style.borderColor = 'var(--karak-brown)';
+            randomCard.style.boxShadow = '0 16px 30px -8px rgba(60, 40, 25, 0.25)';
+            setTimeout(() => {
+                randomCard.style.borderColor = 'var(--border-subtle)';
+                randomCard.style.boxShadow = 'var(--shadow-sm)';
+            }, 1500);
+        }
+    }, 4000);
+</script>
+</body>
+</html>
