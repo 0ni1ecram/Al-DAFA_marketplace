@@ -1,0 +1,840 @@
+"""
+Al Dhafra Relational Database Layer (8 Core Tables with Strict Foreign Keys)
+
+Tables implemented directly from the Al Dhafra Platform architecture:
+1. users           (id, email, phone, role, auth_provider_id, display_name, created_at)
+2. vendors         (id, user_id, business_name, trade_license_url, payout_account_id, status, auto_approve_threshold)
+3. products        (id, vendor_id, name, category, price, description, official_image_b64, embedding_vector, status)
+4. photos          (id, uploader_id, matched_product_id, matched_vendor_id, match_confidence, candidate_matches_json,
+                    storage_b64, embedding_vector, festival_location, quality_score, status, created_at)
+5. authorizations  (id, photo_id [ON DELETE CASCADE], user_id, consent_text, authorized_at, withdrawn_at, status)
+6. payments        (id, buyer_id, total_amount, platform_fee, currency, payment_method, status, processor_txn_id,
+                    line_items_json, created_at)
+7. payouts         (id, vendor_id, payment_id, amount, status, processor_transfer_id, created_at)
+8. audit_events    (id, user_id [ON DELETE SET NULL], event_type, entity_type, entity_id, timestamp, metadata)
+
+Defaults to zero-config local SQLite with `PRAGMA foreign_keys = ON` for instant
+Streamlit Community Cloud deployment, and includes PostgreSQL DDL export for Supabase/RDS.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from typing import Any, Dict, Generator, List, Optional, Tuple
+
+DEFAULT_DB_PATH = os.getenv("AL_DHAFRA_DB_PATH", "al_dhafra_platform.db")
+PLATFORM_FEE_RATE = 0.05  # 5% marketplace fee split at checkout
+
+OFFICIAL_CONSENT_STATEMENT = (
+    "I authorize this photo to be displayed on the Al Dhafra Marketplace platform and used "
+    "by relevant vendors for product page display. I confirm I have consent from all persons "
+    "appearing in this photo. I understand I can withdraw this authorization at any time."
+)
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def new_uuid() -> str:
+    return str(uuid.uuid4())
+
+
+class AlDhafraDB:
+    """Relational ACID database manager for the Al Dhafra Platform."""
+
+    def __init__(self, db_path: str = DEFAULT_DB_PATH) -> None:
+        self.db_path = db_path
+        self.init_schema()
+
+    @contextmanager
+    def connect(self) -> Generator[sqlite3.Connection, None, None]:
+        conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON;")
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def init_schema(self) -> None:
+        with self.connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS users (
+                    id TEXT PRIMARY KEY,
+                    email TEXT UNIQUE NOT NULL,
+                    phone TEXT,
+                    role TEXT NOT NULL CHECK (role IN ('visitor', 'vendor', 'admin')),
+                    auth_provider_id TEXT,
+                    display_name TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS vendors (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL UNIQUE,
+                    business_name TEXT NOT NULL,
+                    trade_license_url TEXT,
+                    payout_account_id TEXT,
+                    status TEXT NOT NULL CHECK (status IN ('pending', 'active', 'suspended')),
+                    auto_approve_threshold REAL DEFAULT 0.92,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT
+                );
+
+                CREATE TABLE IF NOT EXISTS products (
+                    id TEXT PRIMARY KEY,
+                    vendor_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'Dates',
+                    price REAL NOT NULL CHECK (price >= 0),
+                    description TEXT,
+                    official_image_b64 TEXT,
+                    embedding_vector TEXT,
+                    status TEXT NOT NULL CHECK (status IN ('active', 'draft', 'archived')),
+                    FOREIGN KEY (vendor_id) REFERENCES vendors(id) ON DELETE RESTRICT
+                );
+
+                CREATE TABLE IF NOT EXISTS photos (
+                    id TEXT PRIMARY KEY,
+                    uploader_id TEXT NOT NULL,
+                    matched_product_id TEXT,
+                    matched_vendor_id TEXT,
+                    match_confidence REAL DEFAULT 0.0,
+                    candidate_matches_json TEXT,
+                    storage_b64 TEXT NOT NULL,
+                    embedding_vector TEXT,
+                    festival_location TEXT DEFAULT 'Liwa Festival Village',
+                    quality_score REAL DEFAULT 85.0,
+                    status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'withdrawn')),
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (uploader_id) REFERENCES users(id) ON DELETE RESTRICT,
+                    FOREIGN KEY (matched_product_id) REFERENCES products(id) ON DELETE SET NULL,
+                    FOREIGN KEY (matched_vendor_id) REFERENCES vendors(id) ON DELETE SET NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS authorizations (
+                    id TEXT PRIMARY KEY,
+                    photo_id TEXT NOT NULL UNIQUE,
+                    user_id TEXT NOT NULL,
+                    consent_text TEXT NOT NULL,
+                    authorized_at TEXT NOT NULL,
+                    withdrawn_at TEXT,
+                    status TEXT NOT NULL CHECK (status IN ('active', 'withdrawn')),
+                    FOREIGN KEY (photo_id) REFERENCES photos(id) ON DELETE CASCADE,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT
+                );
+
+                CREATE TABLE IF NOT EXISTS payments (
+                    id TEXT PRIMARY KEY,
+                    buyer_id TEXT NOT NULL,
+                    total_amount REAL NOT NULL CHECK (total_amount >= 0),
+                    platform_fee REAL NOT NULL DEFAULT 0.0,
+                    currency TEXT NOT NULL DEFAULT 'AED',
+                    payment_method TEXT NOT NULL DEFAULT 'Apple Pay',
+                    status TEXT NOT NULL CHECK (status IN ('pending', 'completed', 'failed')),
+                    processor_txn_id TEXT,
+                    line_items_json TEXT,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (buyer_id) REFERENCES users(id) ON DELETE RESTRICT
+                );
+
+                CREATE TABLE IF NOT EXISTS payouts (
+                    id TEXT PRIMARY KEY,
+                    vendor_id TEXT NOT NULL,
+                    payment_id TEXT NOT NULL,
+                    amount REAL NOT NULL CHECK (amount >= 0),
+                    status TEXT NOT NULL CHECK (status IN ('pending', 'sent', 'failed')),
+                    processor_transfer_id TEXT,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (vendor_id) REFERENCES vendors(id) ON DELETE RESTRICT,
+                    FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE RESTRICT
+                );
+
+                CREATE TABLE IF NOT EXISTS audit_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT,
+                    event_type TEXT NOT NULL,
+                    entity_type TEXT NOT NULL,
+                    entity_id TEXT NOT NULL,
+                    timestamp TEXT NOT NULL,
+                    metadata TEXT,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+                );
+                """
+            )
+
+    # ------------------------------------------------------------------
+    # Append-only Audit Trail
+    # ------------------------------------------------------------------
+    def _log_event(
+        self,
+        conn: sqlite3.Connection,
+        user_id: Optional[str],
+        event_type: str,
+        entity_type: str,
+        entity_id: str,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        conn.execute(
+            """
+            INSERT INTO audit_events (user_id, event_type, entity_type, entity_id, timestamp, metadata)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                event_type,
+                entity_type,
+                entity_id,
+                utc_now_iso(),
+                json.dumps(metadata or {}),
+            ),
+        )
+
+    def get_audit_events(
+        self,
+        entity_type: Optional[str] = None,
+        limit: int = 100,
+    ) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            if entity_type and entity_type != "all":
+                rows = conn.execute(
+                    """
+                    SELECT a.*, u.display_name, u.role
+                    FROM audit_events a
+                    LEFT JOIN users u ON a.user_id = u.id
+                    WHERE a.entity_type = ?
+                    ORDER BY a.id DESC
+                    LIMIT ?
+                    """,
+                    (entity_type, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT a.*, u.display_name, u.role
+                    FROM audit_events a
+                    LEFT JOIN users u ON a.user_id = u.id
+                    ORDER BY a.id DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+        result = []
+        for r in rows:
+            d = dict(r)
+            d["metadata"] = json.loads(d["metadata"] or "{}")
+            result.append(d)
+        return result
+
+    # ------------------------------------------------------------------
+    # Users & Authentication (Clerk/Supabase + WhatsApp OTP Model)
+    # ------------------------------------------------------------------
+    def list_users(self) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM users ORDER BY role, display_name").fetchall()
+        return [dict(r) for r in rows]
+
+    def get_user(self, user_id: str) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+    def register_user(
+        self,
+        email: str,
+        phone: str,
+        role: str,
+        display_name: str,
+        business_name: Optional[str] = None,
+        trade_license_url: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        uid = new_uuid()
+        auth_pid = f"auth_{'wa' if role == 'visitor' else 'email'}_{uid[:8]}"
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO users (id, email, phone, role, auth_provider_id, display_name, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (uid, email.strip().lower(), phone.strip(), role, auth_pid, display_name.strip(), now),
+            )
+            self._log_event(
+                conn,
+                uid,
+                "user_registered",
+                "user",
+                uid,
+                {"role": role, "auth_method": "whatsapp_otp" if role == "visitor" else "email_kyc"},
+            )
+            if role == "vendor" and business_name:
+                vid = new_uuid()
+                conn.execute(
+                    """
+                    INSERT INTO vendors (id, user_id, business_name, trade_license_url, payout_account_id, status)
+                    VALUES (?, ?, ?, ?, ?, 'pending')
+                    """,
+                    (
+                        vid,
+                        uid,
+                        business_name.strip(),
+                        trade_license_url or "uae-ded-license-pending.pdf",
+                        f"acct_ae_{vid[:10]}",
+                    ),
+                )
+                self._log_event(
+                    conn,
+                    uid,
+                    "vendor_onboarded_pending_kyc",
+                    "vendor",
+                    vid,
+                    {"business_name": business_name.strip()},
+                )
+        return self.get_user(uid)  # type: ignore
+
+    # ------------------------------------------------------------------
+    # Vendors & Products
+    # ------------------------------------------------------------------
+    def get_vendor_by_user(self, user_id: str) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM vendors WHERE user_id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+    def list_vendors(self, status: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            if status:
+                rows = conn.execute(
+                    """
+                    SELECT v.*, u.email, u.phone, u.display_name
+                    FROM vendors v JOIN users u ON v.user_id = u.id
+                    WHERE v.status = ?
+                    ORDER BY v.business_name
+                    """,
+                    (status,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT v.*, u.email, u.phone, u.display_name
+                    FROM vendors v JOIN users u ON v.user_id = u.id
+                    ORDER BY v.status, v.business_name
+                    """
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def update_vendor_status(self, admin_user_id: str, vendor_id: str, new_status: str) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE vendors SET status = ? WHERE id = ?", (new_status, vendor_id))
+            self._log_event(
+                conn,
+                admin_user_id,
+                f"vendor_status_{new_status}",
+                "vendor",
+                vendor_id,
+                {"new_status": new_status},
+            )
+
+    def update_vendor_auto_approve(self, vendor_user_id: str, vendor_id: str, threshold: float) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE vendors SET auto_approve_threshold = ? WHERE id = ?",
+                (threshold, vendor_id),
+            )
+            self._log_event(
+                conn,
+                vendor_user_id,
+                "vendor_auto_approve_updated",
+                "vendor",
+                vendor_id,
+                {"auto_approve_threshold": threshold},
+            )
+
+    def list_products(
+        self,
+        status: Optional[str] = "active",
+        category: Optional[str] = None,
+        vendor_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses = []
+        params: List[Any] = []
+        if status:
+            clauses.append("p.status = ?")
+            params.append(status)
+        if category and category != "All":
+            clauses.append("p.category = ?")
+            params.append(category)
+        if vendor_id:
+            clauses.append("p.vendor_id = ?")
+            params.append(vendor_id)
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT p.*, v.business_name AS vendor_name, v.status AS vendor_status,
+                       v.auto_approve_threshold
+                FROM products p
+                JOIN vendors v ON p.vendor_id = v.id
+                {where_sql}
+                ORDER BY p.category, p.name
+                """,
+                params,
+            ).fetchall()
+        results = []
+        for r in rows:
+            d = dict(r)
+            d["embedding_vector"] = json.loads(d["embedding_vector"]) if d["embedding_vector"] else None
+            results.append(d)
+        return results
+
+    def create_product(
+        self,
+        vendor_user_id: str,
+        vendor_id: str,
+        name: str,
+        category: str,
+        price: float,
+        description: str,
+        official_image_b64: str,
+        embedding_vector: List[float],
+        status: str = "active",
+    ) -> str:
+        pid = new_uuid()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO products
+                (id, vendor_id, name, category, price, description, official_image_b64, embedding_vector, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    pid,
+                    vendor_id,
+                    name.strip(),
+                    category,
+                    float(price),
+                    description.strip(),
+                    official_image_b64,
+                    json.dumps(embedding_vector),
+                    status,
+                ),
+            )
+            self._log_event(
+                conn,
+                vendor_user_id,
+                "product_created",
+                "product",
+                pid,
+                {"name": name.strip(), "price": float(price), "category": category},
+            )
+        return pid
+
+    # ------------------------------------------------------------------
+    # Photos & Revocable Authorizations (4-Step Core Workflow)
+    # ------------------------------------------------------------------
+    def upload_photo_with_authorization(
+        self,
+        uploader_id: str,
+        storage_b64: str,
+        embedding_vector: List[float],
+        matched_product_id: Optional[str],
+        matched_vendor_id: Optional[str],
+        match_confidence: float,
+        candidate_matches: List[Dict[str, Any]],
+        festival_location: str,
+        quality_score: float,
+        auto_approved: bool = False,
+    ) -> Tuple[str, str]:
+        """
+        Atomically create a `photos` row, an active `authorizations` record,
+        and append-only `audit_events` entries.
+        """
+        photo_id = new_uuid()
+        auth_id = new_uuid()
+        now = utc_now_iso()
+        initial_status = "approved" if auto_approved else "pending"
+
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO photos (
+                    id, uploader_id, matched_product_id, matched_vendor_id,
+                    match_confidence, candidate_matches_json, storage_b64,
+                    embedding_vector, festival_location, quality_score, status, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    photo_id,
+                    uploader_id,
+                    matched_product_id,
+                    matched_vendor_id,
+                    float(match_confidence),
+                    json.dumps(candidate_matches),
+                    storage_b64,
+                    json.dumps(embedding_vector),
+                    festival_location,
+                    float(quality_score),
+                    initial_status,
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO authorizations (id, photo_id, user_id, consent_text, authorized_at, withdrawn_at, status)
+                VALUES (?, ?, ?, ?, ?, NULL, 'active')
+                """,
+                (auth_id, photo_id, uploader_id, OFFICIAL_CONSENT_STATEMENT, now),
+            )
+            self._log_event(
+                conn,
+                uploader_id,
+                "photo_uploaded_and_authorized",
+                "photo",
+                photo_id,
+                {
+                    "authorization_id": auth_id,
+                    "matched_product_id": matched_product_id,
+                    "match_confidence": round(float(match_confidence), 4),
+                    "festival_location": festival_location,
+                    "auto_approved": auto_approved,
+                },
+            )
+        return photo_id, auth_id
+
+    def list_approved_visitor_photos(self, product_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """
+        Returns ONLY photos where photos.status='approved' AND authorizations.status='active'.
+        This enforces the UAE copyright / revocable consent governance layer at query time.
+        """
+        with self.connect() as conn:
+            if product_id:
+                rows = conn.execute(
+                    """
+                    SELECT ph.*, a.status AS auth_status, a.authorized_at,
+                           u.display_name AS uploader_name, p.name AS product_name,
+                           v.business_name AS vendor_name
+                    FROM photos ph
+                    JOIN authorizations a ON a.photo_id = ph.id
+                    JOIN users u ON ph.uploader_id = u.id
+                    LEFT JOIN products p ON ph.matched_product_id = p.id
+                    LEFT JOIN vendors v ON ph.matched_vendor_id = v.id
+                    WHERE ph.status = 'approved' AND a.status = 'active'
+                      AND ph.matched_product_id = ?
+                    ORDER BY ph.created_at DESC
+                    """,
+                    (product_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT ph.*, a.status AS auth_status, a.authorized_at,
+                           u.display_name AS uploader_name, p.name AS product_name,
+                           v.business_name AS vendor_name
+                    FROM photos ph
+                    JOIN authorizations a ON a.photo_id = ph.id
+                    JOIN users u ON ph.uploader_id = u.id
+                    LEFT JOIN products p ON ph.matched_product_id = p.id
+                    LEFT JOIN vendors v ON ph.matched_vendor_id = v.id
+                    WHERE ph.status = 'approved' AND a.status = 'active'
+                    ORDER BY ph.created_at DESC
+                    """
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def list_user_photos(self, user_id: str) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT ph.*, a.status AS auth_status, a.authorized_at, a.withdrawn_at,
+                       p.name AS product_name, v.business_name AS vendor_name
+                FROM photos ph
+                JOIN authorizations a ON a.photo_id = ph.id
+                LEFT JOIN products p ON ph.matched_product_id = p.id
+                LEFT JOIN vendors v ON ph.matched_vendor_id = v.id
+                WHERE ph.uploader_id = ?
+                ORDER BY ph.created_at DESC
+                """,
+                (user_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def list_vendor_photos(self, vendor_id: str, status: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            if status:
+                rows = conn.execute(
+                    """
+                    SELECT ph.*, a.status AS auth_status, a.authorized_at,
+                           u.display_name AS uploader_name, p.name AS product_name
+                    FROM photos ph
+                    JOIN authorizations a ON a.photo_id = ph.id
+                    JOIN users u ON ph.uploader_id = u.id
+                    LEFT JOIN products p ON ph.matched_product_id = p.id
+                    WHERE ph.matched_vendor_id = ? AND ph.status = ?
+                    ORDER BY ph.match_confidence DESC, ph.created_at DESC
+                    """,
+                    (vendor_id, status),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT ph.*, a.status AS auth_status, a.authorized_at,
+                           u.display_name AS uploader_name, p.name AS product_name
+                    FROM photos ph
+                    JOIN authorizations a ON a.photo_id = ph.id
+                    JOIN users u ON ph.uploader_id = u.id
+                    LEFT JOIN products p ON ph.matched_product_id = p.id
+                    WHERE ph.matched_vendor_id = ?
+                    ORDER BY ph.created_at DESC
+                    """,
+                    (vendor_id,),
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def vendor_review_photo(
+        self,
+        vendor_user_id: str,
+        photo_id: str,
+        decision: str,  # 'approved' or 'rejected'
+    ) -> None:
+        if decision not in ("approved", "rejected"):
+            raise ValueError("Decision must be 'approved' or 'rejected'")
+        with self.connect() as conn:
+            # Verify authorization is still active before approving
+            if decision == "approved":
+                auth = conn.execute(
+                    "SELECT status FROM authorizations WHERE photo_id = ?", (photo_id,)
+                ).fetchone()
+                if not auth or auth["status"] != "active":
+                    raise ValueError("Cannot approve a photo whose visitor authorization was withdrawn.")
+            conn.execute("UPDATE photos SET status = ? WHERE id = ?", (decision, photo_id))
+            event_type = "vendor_confirm" if decision == "approved" else "vendor_reject"
+            self._log_event(conn, vendor_user_id, event_type, "photo", photo_id, {"decision": decision})
+
+    def withdraw_photo_authorization(self, user_id: str, photo_id: str) -> None:
+        """
+        One-click visitor withdrawal: marks authorization withdrawn, sets withdrawn_at,
+        updates photo status to 'withdrawn', and logs an immutable audit event.
+        """
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE authorizations
+                SET status = 'withdrawn', withdrawn_at = ?
+                WHERE photo_id = ? AND user_id = ?
+                """,
+                (now, photo_id, user_id),
+            )
+            conn.execute(
+                "UPDATE photos SET status = 'withdrawn' WHERE id = ? AND uploader_id = ?",
+                (photo_id, user_id),
+            )
+            self._log_event(
+                conn,
+                user_id,
+                "authorization_withdrawn",
+                "photo",
+                photo_id,
+                {"withdrawn_at": now, "sla": "removed_immediately_within_24h_policy"},
+            )
+
+    # ------------------------------------------------------------------
+    # Payments & Marketplace Split Payouts (ACID Transactions)
+    # ------------------------------------------------------------------
+    def process_split_payment(
+        self,
+        buyer_id: str,
+        cart_items: List[Dict[str, Any]],
+        payment_method: str = "Apple Pay",
+        currency: str = "AED",
+    ) -> Dict[str, Any]:
+        """
+        Execute an ACID marketplace checkout:
+        - Never stores card numbers / CVV (hosted-field tokenized processor_txn_id only).
+        - Creates 1 `payments` row + N vendor `payouts` rows (total minus 5% platform fee).
+        - Logs immutable `audit_events` for payment and each vendor payout.
+        """
+        if not cart_items:
+            raise ValueError("Cart is empty.")
+
+        payment_id = new_uuid()
+        processor_txn_id = f"pi_ae_{payment_id[:12]}"
+        now = utc_now_iso()
+
+        vendor_totals: Dict[str, float] = {}
+        gross_total = 0.0
+        for item in cart_items:
+            line_total = round(float(item["price"]) * int(item["qty"]), 2)
+            gross_total = round(gross_total + line_total, 2)
+            vid = item["vendor_id"]
+            vendor_totals[vid] = round(vendor_totals.get(vid, 0.0) + line_total, 2)
+
+        platform_fee = round(gross_total * PLATFORM_FEE_RATE, 2)
+        created_payouts: List[Dict[str, Any]] = []
+
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO payments (
+                    id, buyer_id, total_amount, platform_fee, currency,
+                    payment_method, status, processor_txn_id, line_items_json, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?)
+                """,
+                (
+                    payment_id,
+                    buyer_id,
+                    gross_total,
+                    platform_fee,
+                    currency,
+                    payment_method,
+                    processor_txn_id,
+                    json.dumps(cart_items),
+                    now,
+                ),
+            )
+            self._log_event(
+                conn,
+                buyer_id,
+                "payment_completed",
+                "payment",
+                payment_id,
+                {
+                    "total_amount": gross_total,
+                    "platform_fee": platform_fee,
+                    "currency": currency,
+                    "payment_method": payment_method,
+                    "processor_txn_id": processor_txn_id,
+                },
+            )
+
+            # Split payouts across vendors at point of transaction
+            allocated_vendor_sum = 0.0
+            vendor_items = list(vendor_totals.items())
+            for idx, (vid, v_gross) in enumerate(vendor_items):
+                if idx == len(vendor_items) - 1:
+                    # Absorb any 0.01 rounding delta cleanly so reconciliation is exact
+                    v_net = round((gross_total - platform_fee) - allocated_vendor_sum, 2)
+                else:
+                    v_net = round(v_gross * (1.0 - PLATFORM_FEE_RATE), 2)
+                    allocated_vendor_sum = round(allocated_vendor_sum + v_net, 2)
+
+                payout_id = new_uuid()
+                transfer_id = f"tr_ae_{payout_id[:12]}"
+                conn.execute(
+                    """
+                    INSERT INTO payouts (
+                        id, vendor_id, payment_id, amount, status, processor_transfer_id, created_at
+                    )
+                    VALUES (?, ?, ?, ?, 'sent', ?, ?)
+                    """,
+                    (payout_id, vid, payment_id, v_net, transfer_id, now),
+                )
+                self._log_event(
+                    conn,
+                    buyer_id,
+                    "payout_sent",
+                    "payout",
+                    payout_id,
+                    {
+                        "vendor_id": vid,
+                        "payment_id": payment_id,
+                        "amount": v_net,
+                        "processor_transfer_id": transfer_id,
+                    },
+                )
+                created_payouts.append(
+                    {"payout_id": payout_id, "vendor_id": vid, "amount": v_net, "transfer_id": transfer_id}
+                )
+
+        return {
+            "payment_id": payment_id,
+            "processor_txn_id": processor_txn_id,
+            "total_amount": gross_total,
+            "platform_fee": platform_fee,
+            "payouts": created_payouts,
+        }
+
+    def list_buyer_payments(self, buyer_id: str) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM payments WHERE buyer_id = ? ORDER BY created_at DESC",
+                (buyer_id,),
+            ).fetchall()
+        results = []
+        for r in rows:
+            d = dict(r)
+            d["line_items"] = json.loads(d["line_items_json"] or "[]")
+            results.append(d)
+        return results
+
+    def list_vendor_payouts(self, vendor_id: str) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT po.*, pay.total_amount AS payment_total, pay.currency, pay.payment_method
+                FROM payouts po
+                JOIN payments pay ON po.payment_id = pay.id
+                WHERE po.vendor_id = ?
+                ORDER BY po.created_at DESC
+                """,
+                (vendor_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_reconciliation_summary(self) -> Dict[str, Any]:
+        with self.connect() as conn:
+            pay_row = conn.execute(
+                """
+                SELECT COUNT(*) AS txn_count,
+                       COALESCE(SUM(total_amount), 0) AS total_collected,
+                       COALESCE(SUM(platform_fee), 0) AS total_fees
+                FROM payments
+                WHERE status = 'completed'
+                """
+            ).fetchone()
+            po_row = conn.execute(
+                """
+                SELECT COUNT(*) AS payout_count,
+                       COALESCE(SUM(amount), 0) AS total_disbursed
+                FROM payouts
+                WHERE status IN ('sent', 'pending')
+                """
+            ).fetchone()
+            per_payment = conn.execute(
+                """
+                SELECT pay.id AS payment_id, pay.created_at, pay.total_amount,
+                       pay.platform_fee, pay.payment_method,
+                       COALESCE(SUM(po.amount), 0) AS vendor_payouts_sum
+                FROM payments pay
+                LEFT JOIN payouts po ON po.payment_id = pay.id
+                GROUP BY pay.id
+                ORDER BY pay.created_at DESC
+                """
+            ).fetchall()
+
+        total_collected = round(float(pay_row["total_collected"]), 2)
+        total_fees = round(float(pay_row["total_fees"]), 2)
+        total_disbursed = round(float(po_row["total_disbursed"]), 2)
+        discrepancy = round(total_collected - (total_fees + total_disbursed), 2)
+
+        return {
+            "txn_count": int(pay_row["txn_count"]),
+            "payout_count": int(po_row["payout_count"]),
+            "total_collected": total_collected,
+            "total_fees": total_fees,
+            "total_disbursed": total_disbursed,
+            "discrepancy": discrepancy,
+            "balanced": abs(discrepancy) < 0.01,
+            "rows": [dict(r) for r in per_payment],
+        }

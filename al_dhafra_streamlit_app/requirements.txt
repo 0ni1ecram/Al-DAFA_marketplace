@@ -1,0 +1,9 @@
+streamlit>=1.38.0
+Pillow>=10.0.0
+numpy>=1.24.0
+pandas>=2.0.0
+
+# Optional Production Backends (uncomment when deploying with PostgreSQL or GPU/CLIP):
+# psycopg2-binary>=2.9.9
+# torch>=2.2.0
+# open-clip-torch>=2.24.0
