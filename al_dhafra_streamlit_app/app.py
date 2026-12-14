@@ -8,6 +8,7 @@ Deployable directly to Streamlit Community Cloud or Docker/AWS ECS (Blue-Green).
 from __future__ import annotations
 
 import base64
+import hashlib
 import html
 import io
 import os
@@ -108,6 +109,29 @@ if "checkout_step" not in st.session_state:
 current_user = db.get_user(st.session_state.current_user_id) if st.session_state.current_user_id else None
 if st.session_state.current_user_id and not current_user:
     st.session_state.current_user_id = None
+
+
+def password_stamp(user: dict) -> str:
+    """Fingerprint of the stored password hash; it changes whenever the password is reset."""
+    return hashlib.sha256((user.get("password_hash") or "").encode()).hexdigest()[:16]
+
+
+def start_session(user: dict) -> None:
+    st.session_state.current_user_id = user["id"]
+    st.session_state.auth_stamp = password_stamp(user)
+
+
+# A password reset signs out every other session of that account on its next rerun.
+if current_user:
+    if "auth_stamp" not in st.session_state:
+        st.session_state.auth_stamp = password_stamp(current_user)
+    elif st.session_state.auth_stamp != password_stamp(current_user):
+        for key in ("current_user_id", "auth_stamp", "checkout", "last_order"):
+            st.session_state.pop(key, None)
+        st.session_state.current_user_id = None
+        st.session_state.checkout_step = None
+        current_user = None
+        flash("Your password was changed, so you've been signed out. Please sign in again.")
 
 
 def go_to(view: str) -> None:
@@ -1201,6 +1225,7 @@ elif active_tab == ACCOUNT_VIEW:
 
     def sign_out() -> None:
         st.session_state.current_user_id = None
+        st.session_state.pop("auth_stamp", None)
         st.session_state.checkout_step = None
         st.session_state.pop("checkout", None)
         st.session_state.pop("last_order", None)
@@ -1250,7 +1275,7 @@ elif active_tab == ACCOUNT_VIEW:
                     st.error(str(exc))
                 else:
                     if user:
-                        st.session_state.current_user_id = user["id"]
+                        start_session(user)
                         flash(f"Welcome back, {user['display_name']}!")
                         st.rerun()
                     else:
@@ -1343,7 +1368,7 @@ elif active_tab == ACCOUNT_VIEW:
                         st.error(str(exc))
                     else:
                         st.session_state.pop("pending_signup")
-                        st.session_state.current_user_id = new_user["id"]
+                        start_session(new_user)
                         flash(
                             "WhatsApp verified — account created."
                             + (" Your vendor profile is pending admin KYC review." if new_user["role"] == "vendor" else "")
@@ -1411,7 +1436,7 @@ elif active_tab == ACCOUNT_VIEW:
                         st.error(str(exc))
                     else:
                         st.session_state.pop("pending_reset")
-                        st.session_state.current_user_id = user["id"]
+                        start_session(user)
                         flash(f"Password set — welcome back, {user['display_name']}!")
                         st.rerun()
                 q1, q2 = st.columns(2)

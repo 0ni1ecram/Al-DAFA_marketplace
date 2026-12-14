@@ -93,6 +93,19 @@ def test_forgot_password_disabled_in_demo_mode(app):
     assert not any(t.label == "Account WhatsApp number" for t in app.text_input)
 
 
+def test_password_reset_signs_out_other_sessions(app):
+    from database import AlDhafraDB
+
+    _sign_in(app, "amna.visitor@liwa.ae")
+    assert any("Amna" in s.value for s in app.sidebar.markdown)
+    db = AlDhafraDB()
+    db.set_password(db.find_user_by_login("amna.visitor@liwa.ae")["id"], "changed-elsewhere")
+    app.run()
+    assert not app.exception
+    assert not any("Amna" in s.value for s in app.sidebar.markdown)
+    assert any(b.label == "Sign in / Create account" for b in app.sidebar.button)
+
+
 def test_add_to_cart_and_checkout(app):
     _button(app, "Add to Cart").click().run()
     _nav(app).set_value("🛒 Cart").run()

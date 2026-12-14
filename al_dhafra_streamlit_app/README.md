@@ -25,7 +25,7 @@ Set `AL_DHAFRA_DEMO_ACCOUNTS=0` to hide the demo-account list on the sign-in scr
 
 **Sign-up** is open to visitors and vendors only (admins can't self-register). The WhatsApp number must be verified with a 6-digit OTP before the account is created: codes expire after 10 minutes, allow 5 attempts, can be resent after 30 seconds, and at most 5 codes per number per hour. New vendor accounts stay **pending** until an admin approves their KYC in **Admin Ops**.
 
-**Forgot password** (Account tab): enter the account's WhatsApp number and a new password, then the OTP code. This also lets accounts created before passwords existed set one. It only works with real WhatsApp delivery (Twilio Verify); in demo mode it is turned off, because on-screen codes would let anyone take over an account. After 5 wrong passwords an account is locked for 15 minutes; a password reset unlocks it.
+**Forgot password** (Account tab): enter the account's WhatsApp number and a new password, then the OTP code. This also lets accounts created before passwords existed set one. It only works with real WhatsApp delivery (Twilio Verify); in demo mode it is turned off, because on-screen codes would let anyone take over an account. A password change signs out the account's other open sessions on their next page load. After 5 wrong passwords an account is locked for 15 minutes; a password reset unlocks it.
 
 ### WhatsApp OTP (Twilio Verify)
 
