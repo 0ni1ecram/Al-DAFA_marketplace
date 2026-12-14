@@ -13,24 +13,29 @@ Tables implemented directly from the Al Dhafra Platform architecture:
 7. payouts         (id, vendor_id, payment_id, amount, status, processor_transfer_id, created_at)
 8. audit_events    (id, user_id [ON DELETE SET NULL], event_type, entity_type, entity_id, timestamp, metadata)
 
+Supporting table for sign-up verification:
+   otp_challenges  (id, phone, purpose, channel, provider, code_hash, provider_ref, attempts, created_at,
+                    expires_at, verified_at, consumed_at)
+
 Defaults to zero-config local SQLite with `PRAGMA foreign_keys = ON` for instant
 Streamlit Community Cloud deployment, and includes PostgreSQL DDL export for Supabase/RDS.
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
+import re
+import secrets
 import sqlite3
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Generator, List, Optional, Tuple
 
-DEFAULT_DB_PATH = os.getenv(
-    "AL_DHAFRA_DB_PATH",
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "al_dhafra_platform.db"),
-)
+DEFAULT_DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "al_dhafra_platform.db")
 PLATFORM_FEE_RATE = 0.05  # 5% marketplace fee split at checkout
 
 OFFICIAL_CONSENT_STATEMENT = (
@@ -40,19 +45,68 @@ OFFICIAL_CONSENT_STATEMENT = (
 )
 
 
-def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+SELF_SERVICE_ROLES = ("visitor", "vendor")
+MIN_PASSWORD_LENGTH = 8
+PASSWORD_HASH_ITERATIONS = 200_000
+_PHONE_RE = re.compile(r"^\+[1-9]\d{7,14}$")
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def utc_now_iso(delta: Optional[timedelta] = None) -> str:
+    return (datetime.now(timezone.utc) + (delta or timedelta())).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def normalize_phone(phone: str) -> str:
+    """Normalise to E.164 (`+9715XXXXXXXX`); local UAE `05XXXXXXXX` numbers get the +971 prefix."""
+    digits = re.sub(r"[\s\-().]", "", phone or "")
+    if digits.startswith("00"):
+        digits = "+" + digits[2:]
+    elif digits.startswith("05") and len(digits) == 10:
+        digits = "+971" + digits[1:]
+    if not _PHONE_RE.match(digits):
+        raise ValueError("Enter a valid WhatsApp number in international format, e.g. +971501234567.")
+    return digits
+
+
+def normalize_email(email: str) -> str:
+    email = (email or "").strip().lower()
+    if not _EMAIL_RE.match(email):
+        raise ValueError("Enter a valid email address.")
+    return email
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), PASSWORD_HASH_ITERATIONS)
+    return f"pbkdf2_sha256${PASSWORD_HASH_ITERATIONS}${salt}${digest.hex()}"
+
+
+def verify_password(password: str, stored: Optional[str]) -> bool:
+    if not stored:
+        return False
+    try:
+        algo, iterations, salt, expected = stored.split("$")
+    except ValueError:
+        return False
+    if algo != "pbkdf2_sha256":
+        return False
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), int(iterations))
+    return hmac.compare_digest(digest.hex(), expected)
 
 
 def new_uuid() -> str:
     return str(uuid.uuid4())
 
 
+def order_number(payment_id: str) -> str:
+    return "ADH-" + payment_id.replace("-", "")[:8].upper()
+
+
 class AlDhafraDB:
     """Relational ACID database manager for the Al Dhafra Platform."""
 
-    def __init__(self, db_path: str = DEFAULT_DB_PATH) -> None:
-        self.db_path = db_path
+    def __init__(self, db_path: Optional[str] = None) -> None:
+        self.db_path = db_path or os.getenv("AL_DHAFRA_DB_PATH") or DEFAULT_DB_PATH
         self.init_schema()
 
     @contextmanager
@@ -173,8 +227,40 @@ class AlDhafraDB:
                     metadata TEXT,
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS otp_challenges (
+                    id TEXT PRIMARY KEY,
+                    phone TEXT NOT NULL,
+                    purpose TEXT NOT NULL,
+                    channel TEXT NOT NULL DEFAULT 'whatsapp',
+                    provider TEXT NOT NULL,
+                    code_hash TEXT,
+                    provider_ref TEXT,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    verified_at TEXT,
+                    consumed_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_otp_phone ON otp_challenges(phone, created_at);
                 """
             )
+            self._add_missing_columns(
+                conn,
+                {
+                    "users": {"password_hash": "TEXT", "phone_verified_at": "TEXT"},
+                    "payments": {"delivery_json": "TEXT"},
+                },
+            )
+
+    @staticmethod
+    def _add_missing_columns(conn: sqlite3.Connection, columns: Dict[str, Dict[str, str]]) -> None:
+        """Additive, backward-compatible migration for databases created before these columns existed."""
+        for table, cols in columns.items():
+            existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+            for name, sql_type in cols.items():
+                if name not in existing:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
 
     # ------------------------------------------------------------------
     # Append-only Audit Trail
@@ -260,6 +346,8 @@ class AlDhafraDB:
         display_name: str,
         business_name: Optional[str] = None,
         trade_license_url: Optional[str] = None,
+        password: Optional[str] = None,
+        phone_verified: bool = False,
     ) -> Dict[str, Any]:
         uid = new_uuid()
         auth_pid = f"auth_{'wa' if role == 'visitor' else 'email'}_{uid[:8]}"
@@ -267,10 +355,23 @@ class AlDhafraDB:
         with self.connect() as conn:
             conn.execute(
                 """
-                INSERT INTO users (id, email, phone, role, auth_provider_id, display_name, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO users (
+                    id, email, phone, role, auth_provider_id, display_name, created_at,
+                    password_hash, phone_verified_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (uid, email.strip().lower(), phone.strip(), role, auth_pid, display_name.strip(), now),
+                (
+                    uid,
+                    email.strip().lower(),
+                    phone.strip(),
+                    role,
+                    auth_pid,
+                    display_name.strip(),
+                    now,
+                    hash_password(password) if password else None,
+                    now if phone_verified else None,
+                ),
             )
             self._log_event(
                 conn,
@@ -304,6 +405,152 @@ class AlDhafraDB:
                     {"business_name": business_name.strip()},
                 )
         return self.get_user(uid)  # type: ignore
+
+    def find_user_by_login(self, identifier: str) -> Optional[Dict[str, Any]]:
+        identifier = (identifier or "").strip()
+        with self.connect() as conn:
+            if "@" in identifier:
+                row = conn.execute("SELECT * FROM users WHERE email = ?", (identifier.lower(),)).fetchone()
+            else:
+                try:
+                    phone = normalize_phone(identifier)
+                except ValueError:
+                    return None
+                row = conn.execute("SELECT * FROM users WHERE phone = ?", (phone,)).fetchone()
+        return dict(row) if row else None
+
+    def authenticate(self, identifier: str, password: str) -> Optional[Dict[str, Any]]:
+        """Return the user for a valid email/phone + password pair, else None. Every attempt is audited."""
+        user = self.find_user_by_login(identifier)
+        ok = bool(user) and verify_password(password, user.get("password_hash"))
+        with self.connect() as conn:
+            self._log_event(
+                conn,
+                user["id"] if user else None,
+                "user_signed_in" if ok else "sign_in_failed",
+                "user",
+                user["id"] if user else "unknown",
+                {"method": "password"},
+            )
+        return user if ok else None
+
+    def set_password(self, user_id: str, password: str) -> None:
+        with self.connect() as conn:
+            conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(password), user_id))
+
+    def sign_up(
+        self,
+        challenge_id: str,
+        email: str,
+        role: str,
+        display_name: str,
+        password: str,
+        business_name: Optional[str] = None,
+        trade_license_url: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Self-service registration, allowed only after the phone passed a WhatsApp OTP challenge."""
+        if role not in SELF_SERVICE_ROLES:
+            raise PermissionError("Only visitor and vendor accounts can be created by sign-up.")
+        if not display_name or not display_name.strip():
+            raise ValueError("Full name is required.")
+        if len(password or "") < MIN_PASSWORD_LENGTH:
+            raise ValueError(f"Password must be at least {MIN_PASSWORD_LENGTH} characters.")
+        if role == "vendor" and not (business_name or "").strip():
+            raise ValueError("Business name is required for vendor accounts.")
+        email = normalize_email(email)
+
+        challenge = self.get_otp_challenge(challenge_id)
+        if not challenge or challenge["purpose"] != "signup" or not challenge["verified_at"]:
+            raise PermissionError("Verify your WhatsApp number before creating the account.")
+        if challenge["consumed_at"]:
+            raise PermissionError("This verification was already used. Request a new code.")
+        phone = challenge["phone"]
+        if self.find_user_by_login(email):
+            raise ValueError("An account with this email already exists. Sign in instead.")
+        if self.find_user_by_login(phone):
+            raise ValueError("An account with this WhatsApp number already exists. Sign in instead.")
+
+        with self.connect() as conn:
+            cur = conn.execute(
+                "UPDATE otp_challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL",
+                (utc_now_iso(), challenge_id),
+            )
+            if cur.rowcount != 1:
+                raise PermissionError("This verification was already used. Request a new code.")
+        return self.register_user(
+            email=email,
+            phone=phone,
+            role=role,
+            display_name=display_name,
+            business_name=business_name if role == "vendor" else None,
+            trade_license_url=trade_license_url if role == "vendor" else None,
+            password=password,
+            phone_verified=True,
+        )
+
+    # ------------------------------------------------------------------
+    # WhatsApp OTP challenges (see otp.py for delivery providers)
+    # ------------------------------------------------------------------
+    def create_otp_challenge(
+        self,
+        phone: str,
+        purpose: str,
+        provider: str,
+        ttl_seconds: int,
+        code_hash: Optional[str] = None,
+        provider_ref: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        cid = new_uuid()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO otp_challenges (
+                    id, phone, purpose, provider, code_hash, provider_ref, created_at, expires_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    cid,
+                    phone,
+                    purpose,
+                    provider,
+                    code_hash,
+                    provider_ref,
+                    utc_now_iso(),
+                    utc_now_iso(timedelta(seconds=ttl_seconds)),
+                ),
+            )
+            self._log_event(conn, None, "otp_sent", "otp", cid, {"channel": "whatsapp", "provider": provider})
+        return self.get_otp_challenge(cid)  # type: ignore
+
+    def get_otp_challenge(self, challenge_id: str) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM otp_challenges WHERE id = ?", (challenge_id,)).fetchone()
+        return dict(row) if row else None
+
+    def count_recent_otp_challenges(self, phone: str, since_seconds: int) -> Tuple[int, Optional[str]]:
+        """Return (number of challenges for `phone` in the window, created_at of the latest one)."""
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS n, MAX(created_at) AS latest
+                FROM otp_challenges WHERE phone = ? AND created_at >= ?
+                """,
+                (phone, utc_now_iso(timedelta(seconds=-since_seconds))),
+            ).fetchone()
+        return int(row["n"]), row["latest"]
+
+    def record_otp_attempt(self, challenge_id: str, verified: bool) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE otp_challenges
+                SET attempts = attempts + 1, verified_at = CASE WHEN ? THEN ? ELSE verified_at END
+                WHERE id = ?
+                """,
+                (1 if verified else 0, utc_now_iso(), challenge_id),
+            )
+            self._log_event(conn, None, "otp_verified" if verified else "otp_failed", "otp", challenge_id, {})
 
     # ------------------------------------------------------------------
     # Vendors & Products
@@ -368,9 +615,17 @@ class AlDhafraDB:
         category: Optional[str] = None,
         vendor_id: Optional[str] = None,
         active_vendors_only: bool = False,
+        search: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         clauses = []
         params: List[Any] = []
+        for term in (search or "").split():
+            like = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            clauses.append(
+                "(p.name LIKE ? ESCAPE '\\' OR p.description LIKE ? ESCAPE '\\' "
+                "OR p.category LIKE ? ESCAPE '\\' OR v.business_name LIKE ? ESCAPE '\\')"
+            )
+            params.extend([like] * 4)
         if active_vendors_only:
             clauses.append("v.status = 'active'")
         if status:
@@ -673,6 +928,7 @@ class AlDhafraDB:
         cart_items: List[Dict[str, Any]],
         payment_method: str = "Apple Pay",
         currency: str = "AED",
+        delivery: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         Execute an ACID marketplace checkout:
@@ -731,9 +987,9 @@ class AlDhafraDB:
                 """
                 INSERT INTO payments (
                     id, buyer_id, total_amount, platform_fee, currency,
-                    payment_method, status, processor_txn_id, line_items_json, created_at
+                    payment_method, status, processor_txn_id, line_items_json, created_at, delivery_json
                 )
-                VALUES (?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?)
                 """,
                 (
                     payment_id,
@@ -745,6 +1001,7 @@ class AlDhafraDB:
                     processor_txn_id,
                     json.dumps(priced_items),
                     now,
+                    json.dumps(delivery) if delivery else None,
                 ),
             )
             self._log_event(
@@ -803,6 +1060,7 @@ class AlDhafraDB:
 
         return {
             "payment_id": payment_id,
+            "order_number": order_number(payment_id),
             "processor_txn_id": processor_txn_id,
             "total_amount": gross_total,
             "platform_fee": platform_fee,
@@ -819,6 +1077,8 @@ class AlDhafraDB:
         for r in rows:
             d = dict(r)
             d["line_items"] = json.loads(d["line_items_json"] or "[]")
+            d["delivery"] = json.loads(d["delivery_json"]) if d.get("delivery_json") else None
+            d["order_number"] = order_number(d["id"])
             results.append(d)
         return results
 

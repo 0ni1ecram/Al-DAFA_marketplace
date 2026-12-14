@@ -11,6 +11,36 @@ streamlit run app.py
 
 A fresh SQLite database is created and seeded next to `database.py` on first run (delete `al_dhafra_platform.db` to reset the demo).
 
+### Accounts & demo sign-in
+
+Guests can browse **Market**, **Cart** and **Guide** and use search. Sharing photos, **My Photos** and checkout need an account (**👤 Sign in** tab). Sign in with email or WhatsApp number + password; passwords are stored as salted PBKDF2-SHA256 hashes.
+
+| Role | Email | Password |
+|---|---|---|
+| Visitor | `amna.visitor@liwa.ae` | `liwafest2026` |
+| Vendor | `farms@aldhafra-dates.ae`, `apiary@liwahoney.ae`, `crafts@baniyas-sadu.ae` | `liwafest2026` |
+| Admin | `ops@aldhafra-marketplace.ae` | `liwafest2026` |
+
+Set `AL_DHAFRA_DEMO_ACCOUNTS=0` to hide the demo-account list on the sign-in screen (change or remove these accounts before going live).
+
+**Sign-up** is open to visitors and vendors only (admins can't self-register). The WhatsApp number must be verified with a 6-digit OTP before the account is created: codes expire after 10 minutes, allow 5 attempts, can be resent after 30 seconds, and at most 5 codes per number per hour. New vendor accounts stay **pending** until an admin approves their KYC in **Admin Ops**.
+
+### WhatsApp OTP (Twilio Verify)
+
+Set these as environment variables or in `.streamlit/secrets.toml` / Streamlit Cloud **Secrets** to send real WhatsApp codes via [Twilio Verify](https://www.twilio.com/docs/verify/whatsapp):
+
+```toml
+TWILIO_ACCOUNT_SID = "AC..."
+TWILIO_AUTH_TOKEN = "..."
+TWILIO_VERIFY_SERVICE_SID = "VA..."
+```
+
+Without them the app runs in **demo mode**: the code is shown on screen instead of being sent. The sidebar shows which mode is active.
+
+### Checkout
+
+Cart → **Proceed to checkout** → 1. Delivery (home delivery in the UAE or pickup at a festival booth) → 2. Payment method → 3. Review → confirmation with an order number (`ADH-XXXXXXXX`). Prices are re-read from the database at payment time and delivery details are saved with the order. **Payment is simulated**: no real charge is made until a payment provider (e.g. Stripe Connect) is integrated.
+
 ### Tests
 
 ```bash
@@ -22,7 +52,7 @@ pytest -q tests
 
 1. Push this repository (including the root `index.html`, which the Guide view embeds) to GitHub.
 2. Go to [share.streamlit.io](https://share.streamlit.io), select your repository, and set **Main file path** to `al_dhafra_streamlit_app/app.py`.
-3. Click **Deploy** — the app launches out of the box with zero external secrets required (uses local SQLite + lightweight 512-D visual matcher + seeded Al Dhafra festival catalog).
+3. Click **Deploy** — the app launches out of the box with zero external secrets required (WhatsApp OTP runs in demo mode until Twilio secrets are added) (uses local SQLite + lightweight 512-D visual matcher + seeded Al Dhafra festival catalog).
 
 ### Optional Production Environment Variables
 
@@ -32,11 +62,12 @@ pytest -q tests
 ## Project Structure
 
 - `app.py` — Mobile-first / Web Desktop responsive Streamlit UI (Marketplace, Share Moment, My Photos & Withdrawal, Vendor Hub, Cart & Split Checkout, Admin Ops, Guide).
-- `database.py` — 8-table ACID relational schema (`users`, `vendors`, `products`, `photos`, `authorizations`, `payments`, `payouts`, `audit_events`) with foreign keys and reconciliation.
+- `database.py` — 9-table ACID relational schema (`users`, `vendors`, `products`, `photos`, `authorizations`, `payments`, `payouts`, `audit_events`, `otp_challenges`) with foreign keys and reconciliation.
 - `visual_matcher.py` — 512-D visual embedding & cosine similarity engine (CLIP ViT-B/32 + zero-GPU Pillow/NumPy fallback) and image clarity pre-filter.
-- `seed_data.py` — Demo catalog and personas (Visitor, Vendors, Admin); product and visitor photos are built from `assets/products/`.
+- `otp.py` — WhatsApp OTP service (Twilio Verify, with on-screen demo fallback), rate limits and expiry.
+- `seed_data.py` — Demo catalog and demo accounts (Visitor, Vendors, Admin); product and visitor photos are built from `assets/products/`.
 - `assets/products/` — Real product photos (Khalas dates, Sidr honey, Al-Sadu runner).
 - `guides/` — Storefront mockup, relational DB wireframe and 24h activity loop, shown in the in-app **Guide** view alongside the interactive tutorial (`../index.html`).
-- `tests/` — Pytest + Streamlit `AppTest` coverage for checkout repricing, reconciliation, vendor review ownership, withdrawal and every view.
+- `tests/` — Pytest + Streamlit `AppTest` coverage for sign-in, OTP sign-up, search, checkout, repricing, reconciliation, vendor review ownership, withdrawal and every view.
 - `.streamlit/config.toml` — Al Dhafra desert palette theme and server settings.
 - `requirements.txt` — Minimal dependencies for fast Streamlit Cloud builds.
