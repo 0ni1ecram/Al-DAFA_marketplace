@@ -125,3 +125,43 @@ def test_sign_in_locks_after_repeated_failures(db):
     with pytest.raises(PermissionError):
         db.authenticate("amna.visitor@liwa.ae", DEMO_PASSWORD)
     assert db.authenticate("apiary@liwahoney.ae", DEMO_PASSWORD)
+
+
+def test_password_reset_via_whatsapp_otp(db):
+    legacy = db.register_user(
+        email="legacy@liwa.ae", phone="050 777 8899", role="visitor", display_name="Legacy Visitor"
+    )
+    assert not legacy.get("password_hash")
+    otp = OTPService(db)
+    started = otp.start("0507778899", purpose="password_reset")
+    with pytest.raises(PermissionError):
+        db.reset_password(started.challenge_id, "newpass123")
+    otp.verify(started.challenge_id, started.demo_code)
+    user = db.reset_password(started.challenge_id, "newpass123")
+    assert user["id"] == legacy["id"] and user["phone"] == "+971507778899" and user["phone_verified_at"]
+    assert db.authenticate("legacy@liwa.ae", "newpass123")
+    assert db.authenticate("0507778899", "newpass123")
+    with pytest.raises(PermissionError):
+        db.reset_password(started.challenge_id, "another123")
+
+
+def test_password_reset_rejects_unknown_or_shared_numbers(db):
+    otp = OTPService(db)
+    with pytest.raises(OTPError):
+        otp.start("+971559998877", purpose="password_reset")
+    for i in range(2):
+        db.register_user(email=f"dup{i}@liwa.ae", phone="+971500000000", role="visitor", display_name="Dup")
+    with pytest.raises(OTPError):
+        otp.start("+971500000000", purpose="password_reset")
+
+
+def test_password_reset_clears_sign_in_lockout(db):
+    from database import MAX_FAILED_SIGN_INS
+
+    for _ in range(MAX_FAILED_SIGN_INS):
+        db.authenticate("amna.visitor@liwa.ae", "wrong-password")
+    otp = OTPService(db)
+    started = otp.start("0501112233", purpose="password_reset")
+    otp.verify(started.challenge_id, started.demo_code)
+    db.reset_password(started.challenge_id, "freshpass123")
+    assert db.authenticate("amna.visitor@liwa.ae", "freshpass123")

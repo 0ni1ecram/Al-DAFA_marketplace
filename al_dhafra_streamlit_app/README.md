@@ -25,6 +25,8 @@ Set `AL_DHAFRA_DEMO_ACCOUNTS=0` to hide the demo-account list on the sign-in scr
 
 **Sign-up** is open to visitors and vendors only (admins can't self-register). The WhatsApp number must be verified with a 6-digit OTP before the account is created: codes expire after 10 minutes, allow 5 attempts, can be resent after 30 seconds, and at most 5 codes per number per hour. New vendor accounts stay **pending** until an admin approves their KYC in **Admin Ops**.
 
+**Forgot password** (Account tab): enter the account's WhatsApp number and a new password, then the OTP code. This also lets accounts created before passwords existed set one. After 5 wrong passwords an account is locked for 15 minutes; a password reset unlocks it.
+
 ### WhatsApp OTP (Twilio Verify)
 
 Set these as environment variables or in `.streamlit/secrets.toml` / Streamlit Cloud **Secrets** to send real WhatsApp codes via [Twilio Verify](https://www.twilio.com/docs/verify/whatsapp):
@@ -68,6 +70,6 @@ pytest -q tests
 - `seed_data.py` — Demo catalog and demo accounts (Visitor, Vendors, Admin); product and visitor photos are built from `assets/products/`.
 - `assets/products/` — Real product photos (Khalas dates, Sidr honey, Al-Sadu runner).
 - `guides/` — Storefront mockup, relational DB wireframe and 24h activity loop, shown in the in-app **Guide** view alongside the interactive tutorial (`../index.html`).
-- `tests/` — Pytest + Streamlit `AppTest` coverage for sign-in, OTP sign-up, search, checkout, repricing, reconciliation, vendor review ownership, withdrawal and every view.
+- `tests/` — Pytest + Streamlit `AppTest` coverage for sign-in, OTP sign-up, password reset, search, checkout, repricing, reconciliation, vendor review ownership, withdrawal and every view.
 - `.streamlit/config.toml` — Al Dhafra desert palette theme and server settings.
 - `requirements.txt` — Minimal dependencies for fast Streamlit Cloud builds.

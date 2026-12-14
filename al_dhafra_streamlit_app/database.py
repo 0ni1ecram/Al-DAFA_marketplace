@@ -434,7 +434,7 @@ class AlDhafraDB:
                     WHERE event_type = 'sign_in_failed' AND entity_id = ? AND timestamp >= ?
                       AND timestamp > COALESCE(
                           (SELECT MAX(timestamp) FROM audit_events
-                           WHERE event_type = 'user_signed_in' AND entity_id = ?), '')
+                           WHERE event_type IN ('user_signed_in', 'password_reset') AND entity_id = ?), '')
                     """,
                     (user["id"], utc_now_iso(timedelta(minutes=-SIGN_IN_LOCKOUT_MINUTES)), user["id"]),
                 ).fetchone()[0]
@@ -457,6 +457,51 @@ class AlDhafraDB:
     def set_password(self, user_id: str, password: str) -> None:
         with self.connect() as conn:
             conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(password), user_id))
+
+    def find_users_by_phone(self, phone: str) -> List[Dict[str, Any]]:
+        """Users whose stored number normalises to `phone` (older rows may hold unnormalised numbers)."""
+        phone = normalize_phone(phone)
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM users WHERE phone IS NOT NULL").fetchall()
+        matches = []
+        for row in rows:
+            try:
+                if normalize_phone(row["phone"]) == phone:
+                    matches.append(dict(row))
+            except ValueError:
+                continue
+        return matches
+
+    def reset_password(self, challenge_id: str, password: str) -> Dict[str, Any]:
+        """Set a new password for the account that owns a WhatsApp number verified by OTP."""
+        if len(password or "") < MIN_PASSWORD_LENGTH:
+            raise ValueError(f"Password must be at least {MIN_PASSWORD_LENGTH} characters.")
+        challenge = self.get_otp_challenge(challenge_id)
+        if not challenge or challenge["purpose"] != "password_reset" or not challenge["verified_at"]:
+            raise PermissionError("Verify your WhatsApp number before setting a password.")
+        if challenge["consumed_at"]:
+            raise PermissionError("This verification was already used. Request a new code.")
+        users = self.find_users_by_phone(challenge["phone"])
+        if len(users) != 1:
+            raise ValueError("This WhatsApp number isn't linked to exactly one account. Contact support.")
+        user = users[0]
+        now = utc_now_iso()
+        with self.connect() as conn:
+            cur = conn.execute(
+                "UPDATE otp_challenges SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL",
+                (now, challenge_id),
+            )
+            if cur.rowcount != 1:
+                raise PermissionError("This verification was already used. Request a new code.")
+            conn.execute(
+                """
+                UPDATE users SET password_hash = ?, phone = ?, phone_verified_at = COALESCE(phone_verified_at, ?)
+                WHERE id = ?
+                """,
+                (hash_password(password), challenge["phone"], now, user["id"]),
+            )
+            self._log_event(conn, user["id"], "password_reset", "user", user["id"], {"method": "whatsapp_otp"})
+        return self.get_user(user["id"])  # type: ignore
 
     def sign_up(
         self,

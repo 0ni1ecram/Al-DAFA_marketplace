@@ -125,6 +125,8 @@ class OTPService:
         phone = normalize_phone(phone)
         if purpose == "signup" and self.db.find_user_by_login(phone):
             raise OTPError("An account with this WhatsApp number already exists. Sign in instead.")
+        if purpose == "password_reset" and len(self.db.find_users_by_phone(phone)) != 1:
+            raise OTPError("No single account uses this WhatsApp number. Check the number or create an account.")
 
         sent_last_hour, latest = self.db.count_recent_otp_challenges(phone, 3600)
         if latest:

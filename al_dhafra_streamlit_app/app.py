@@ -1210,6 +1210,9 @@ elif active_tab == ACCOUNT_VIEW:
     def cancel_signup() -> None:
         st.session_state.pop("pending_signup", None)
 
+    def cancel_reset() -> None:
+        st.session_state.pop("pending_reset", None)
+
     if current_user:
         st.markdown("#### My Account")
         with st.container(border=True):
@@ -1233,7 +1236,7 @@ elif active_tab == ACCOUNT_VIEW:
         st.button("Sign out", width="stretch", on_click=sign_out)
 
     else:
-        signin_tab, signup_tab = st.tabs(["Sign in", "Create account"])
+        signin_tab, signup_tab, reset_tab = st.tabs(["Sign in", "Create account", "Forgot password"])
 
         with signin_tab:
             with st.form("signin_form"):
@@ -1357,6 +1360,66 @@ elif active_tab == ACCOUNT_VIEW:
                         st.toast("New code sent on WhatsApp.")
                         st.rerun()
                 r2.button("Change details", width="stretch", on_click=cancel_signup)
+
+        with reset_tab:
+            pending_reset = st.session_state.get("pending_reset")
+            if not pending_reset:
+                st.caption("Forgot your password, or never set one? We'll send a code to your WhatsApp to confirm it's you.")
+                with st.form("reset_form"):
+                    rs_phone = st.text_input("Account WhatsApp number", placeholder="+971501234567")
+                    rs_pw = st.text_input(f"New password (min {MIN_PASSWORD_LENGTH} characters)", type="password")
+                    rs_pw2 = st.text_input("Confirm new password", type="password")
+                    send_reset = st.form_submit_button("Send reset code", type="primary", width="stretch")
+                if send_reset:
+                    started = None
+                    if len(rs_pw) < MIN_PASSWORD_LENGTH:
+                        st.error(f"Password must be at least {MIN_PASSWORD_LENGTH} characters.")
+                    elif rs_pw != rs_pw2:
+                        st.error("Passwords don't match.")
+                    else:
+                        try:
+                            started = otp_service.start(rs_phone, purpose="password_reset")
+                        except (ValueError, OTPError) as exc:
+                            st.error(str(exc))
+                    if started:
+                        st.session_state.pending_reset = {
+                            "challenge_id": started.challenge_id,
+                            "phone": started.phone,
+                            "demo_code": started.demo_code,
+                            "password": rs_pw,
+                        }
+                        st.rerun()
+            else:
+                st.markdown(f"Enter the 6-digit code we sent on WhatsApp to **{pending_reset['phone']}**.")
+                if pending_reset.get("demo_code"):
+                    st.info(
+                        f"Demo mode — WhatsApp delivery isn't configured, so your code is **{pending_reset['demo_code']}**."
+                    )
+                with st.form("reset_otp_form"):
+                    rs_code = st.text_input("WhatsApp code", max_chars=6, placeholder="123456")
+                    confirm_reset = st.form_submit_button("Verify & set password", type="primary", width="stretch")
+                if confirm_reset:
+                    try:
+                        otp_service.verify(pending_reset["challenge_id"], rs_code)
+                        user = db.reset_password(pending_reset["challenge_id"], pending_reset["password"])
+                    except (OTPError, ValueError, PermissionError) as exc:
+                        st.error(str(exc))
+                    else:
+                        st.session_state.pop("pending_reset")
+                        st.session_state.current_user_id = user["id"]
+                        flash(f"Password set — welcome back, {user['display_name']}!")
+                        st.rerun()
+                q1, q2 = st.columns(2)
+                if q1.button("Send a new code", width="stretch"):
+                    try:
+                        started = otp_service.start(pending_reset["phone"], purpose="password_reset")
+                    except (ValueError, OTPError) as exc:
+                        st.error(str(exc))
+                    else:
+                        pending_reset.update({"challenge_id": started.challenge_id, "demo_code": started.demo_code})
+                        st.toast("New code sent on WhatsApp.")
+                        st.rerun()
+                q2.button("Use a different number", width="stretch", on_click=cancel_reset)
 
 
 # ===========================================================================
