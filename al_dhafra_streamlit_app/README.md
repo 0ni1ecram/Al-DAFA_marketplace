@@ -20,8 +20,8 @@ pytest -q tests
 
 ## 1-Click Deployment on Streamlit Community Cloud
 
-1. Push the contents of this folder to a GitHub repository.
-2. Go to [share.streamlit.io](https://share.streamlit.io), select your repository, and set **Main file path** to `app.py`.
+1. Push this repository (including the root `index.html`, which the Guide view embeds) to GitHub.
+2. Go to [share.streamlit.io](https://share.streamlit.io), select your repository, and set **Main file path** to `al_dhafra_streamlit_app/app.py`.
 3. Click **Deploy** — the app launches out of the box with zero external secrets required (uses local SQLite + lightweight 512-D visual matcher + seeded Al Dhafra festival catalog).
 
 ### Optional Production Environment Variables
