@@ -12,6 +12,7 @@ import hashlib
 import html
 import io
 import os
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -85,6 +86,26 @@ FESTIVAL_LOCATIONS = [
 EMIRATES = ["Abu Dhabi", "Dubai", "Sharjah", "Ajman", "Umm Al Quwain", "Ras Al Khaimah", "Fujairah"]
 PAYMENT_METHODS = ["Apple Pay (UAE)", "Google Pay", "nol Pay", "Hosted Card Field (Stripe Connect / Primer)"]
 MARKET_VIEW, ACCOUNT_VIEW, CART_VIEW = "🛍️ Market", "👤 Account", "🛒 Cart"
+COUNTRY_CODES = {
+    "🇦🇪 +971": "+971",
+    "🇸🇦 +966": "+966",
+    "🇴🇲 +968": "+968",
+    "🇶🇦 +974": "+974",
+    "🇧🇭 +973": "+973",
+    "🇰🇼 +965": "+965",
+    "🇮🇳 +91": "+91",
+    "🇵🇰 +92": "+92",
+    "🇬🇧 +44": "+44",
+    "🇺🇸 +1": "+1",
+}
+
+
+def compose_phone(country_code: str, local: str) -> str:
+    """Join the picked country code with a local number; a full +/00 number typed in wins."""
+    local = re.sub(r"[\s\-().]", "", local or "")
+    if local.startswith(("+", "00")):
+        return local
+    return country_code + local.lstrip("0") if local else ""
 
 
 def flash(message: str) -> None:
@@ -142,6 +163,11 @@ if current_user:
 
 def go_to(view: str) -> None:
     st.session_state.active_view = view
+
+
+def open_auth(mode: str) -> None:
+    st.session_state.auth_mode = mode
+    st.session_state.active_view = ACCOUNT_VIEW
 
 
 def sign_in_prompt(action: str) -> None:
@@ -217,6 +243,98 @@ st.markdown(
         box-shadow: 0 2px 8px rgba(47,47,47,0.08);
     }}
     .st-key-search_query input {{ background: #FFFFFF; font-size: 0.9rem; }}
+
+    .st-key-tm_signin .stButton button[kind], .st-key-tm_account .stButton button[kind] {{
+        min-height: 42px;
+        height: 42px;
+        padding: 0 1.1rem;
+        border-radius: 999px;
+        border: none;
+        background: var(--tm-teal);
+        color: #FFFFFF;
+        white-space: nowrap;
+        box-shadow: 0 2px 8px rgba(47,47,47,0.08);
+    }}
+    .st-key-tm_signin .stButton button[kind]:hover, .st-key-tm_account .stButton button[kind]:hover {{
+        background: var(--tm-teal-dark);
+        color: #FFFFFF;
+    }}
+    .st-key-tm_account .stButton button[kind] {{
+        width: 42px;
+        padding: 0;
+        border-radius: 50%;
+        font-size: 0.8rem;
+        letter-spacing: 0.04em;
+    }}
+
+    /* Sign-in sheet */
+    .st-key-auth_card {{
+        background: #FFFFFF;
+        border: 1px solid var(--tm-line);
+        border-radius: 28px;
+        box-shadow: 0 18px 40px rgba(47,47,47,0.08);
+        padding: 1.3rem 1.3rem 1.1rem;
+        margin: 0.6rem auto 1rem;
+        max-width: 480px;
+    }}
+    .st-key-auth_top {{ justify-content: space-between; }}
+    .tm-chip {{
+        display: inline-block;
+        background: var(--tm-salmon);
+        color: var(--tm-ink);
+        font-family: var(--tm-serif);
+        font-size: 0.85rem;
+        letter-spacing: 0.12em;
+        padding: 0.4rem 0.85rem;
+    }}
+    .st-key-auth_close .stButton button[kind] {{
+        width: 48px;
+        height: 48px;
+        min-height: 48px;
+        padding: 0;
+        border: none;
+        border-radius: 50%;
+        background: #FFFFFF;
+        color: var(--tm-muted);
+        font-size: 1.1rem;
+        box-shadow: 0 6px 18px rgba(47,47,47,0.14);
+    }}
+    .st-key-auth_close .stButton button[kind]:hover {{ background: var(--tm-blush); color: var(--tm-ink); }}
+    .tm-auth-title {{
+        font-family: var(--tm-serif);
+        font-size: 2.6rem;
+        line-height: 1.05;
+        color: var(--tm-ink);
+        margin: 0.7rem 0 0.35rem;
+    }}
+    .tm-auth-sub {{ color: #3F3B39; font-size: 1rem; margin: 0 0 0.6rem; }}
+    .st-key-auth_card [data-testid="stForm"] {{ border: none; padding: 0; }}
+    .st-key-auth_card [data-baseweb="input"], .st-key-auth_card [data-baseweb="select"] > div {{
+        min-height: 54px;
+        border-radius: 14px;
+        border: 1px solid #DCD3CE;
+        background: #FFFFFF;
+    }}
+    .st-key-auth_card input {{ background: #FFFFFF; font-size: 1rem; }}
+    .st-key-auth_card [data-testid="stTextInputRootElement"] {{ background: #FFFFFF; }}
+    .st-key-auth_card .stSelectbox div {{ background-color: transparent; }}
+    [class*="_phone_row"] {{ flex-wrap: nowrap; }}
+    [class*="_phone_row"] > div:first-child {{ flex: 0 0 122px; min-width: 122px; }}
+    .st-key-auth_card .stFormSubmitButton > button {{
+        min-height: 56px;
+        margin-top: 0.3rem;
+        border-radius: 999px;
+        font-size: 1.05rem;
+    }}
+    .st-key-auth_card .stButton > button[kind="tertiary"] {{
+        min-height: 36px;
+        padding: 0;
+        color: var(--tm-teal);
+        font-weight: 600;
+    }}
+    .st-key-auth_card .stButton > button[kind="tertiary"]:hover {{ color: var(--tm-teal-dark); text-decoration: underline; }}
+    .st-key-auth_links {{ justify-content: space-between; flex-wrap: wrap; }}
+    .tm-fine {{ font-style: italic; color: var(--tm-muted); font-size: 0.8rem; margin: 0.4rem 0 0; }}
 
     /* Checkout stepper */
     .tm-steps {{ display: flex; gap: 0.5rem; margin: 0.2rem 0 1rem; }}
@@ -472,6 +590,11 @@ with st.container(horizontal=True, vertical_alignment="center", gap="small", key
         args=(MARKET_VIEW,),
     ).strip()
     st.markdown(f'<div class="tm-cart">🛒<span>{cart_count}</span></div>', unsafe_allow_html=True, width="content")
+    if current_user:
+        initials = "".join(w[0] for w in current_user["display_name"].split()[:2]).upper()
+        st.button(initials, key="tm_account", help="My account", on_click=go_to, args=(ACCOUNT_VIEW,))
+    else:
+        st.button("Sign in", key="tm_signin", on_click=open_auth, args=("signin",))
 
 signed_in_line = (
     f"Signed in as <b>{html.escape(current_user['display_name'])}</b> ({current_user['role'].upper()})."
@@ -1267,195 +1390,289 @@ elif active_tab == ACCOUNT_VIEW:
         st.button("Sign out", width="stretch", on_click=sign_out)
 
     else:
-        signin_tab, signup_tab, reset_tab = st.tabs(["Sign in", "Create account", "Forgot password"])
+        auth_mode = st.session_state.setdefault("auth_mode", "signin")
 
-        with signin_tab:
-            with st.form("signin_form"):
-                login_id = st.text_input("Email or WhatsApp number", placeholder="you@example.ae or +971501234567")
-                login_pw = st.text_input("Password", type="password")
-                submitted = st.form_submit_button("Sign in", type="primary", width="stretch")
-            if submitted:
-                try:
-                    user = db.authenticate(login_id, login_pw)
-                except PermissionError as exc:
-                    st.error(str(exc))
-                else:
-                    if user:
-                        start_session(user)
-                        flash(f"Welcome back, {user['display_name']}!")
-                        st.rerun()
-                    else:
-                        st.error("Email/number or password is incorrect.")
-            if SHOW_DEMO_ACCOUNTS:
-                with st.expander("Demo accounts"):
-                    st.caption(f"Password for every demo account: `{DEMO_PASSWORD}`")
-                    for u in db.list_users():
-                        if u["email"] in DEMO_ACCOUNT_EMAILS:
-                            st.caption(f"{u['role'].title()} — `{u['email']}`")
+        def set_auth_mode(mode: str) -> None:
+            st.session_state.auth_mode = mode
 
-        with signup_tab:
-            pending = st.session_state.get("pending_signup")
-            if not pending:
-                st.caption("We'll send a 6-digit code to your WhatsApp to verify your number.")
-                with st.form("signup_form"):
-                    su_name = st.text_input("Full name", placeholder="e.g., Saeed Al Nuaimi")
-                    su_email = st.text_input("Email", placeholder="saeed@example.ae")
-                    su_phone = st.text_input("WhatsApp number", placeholder="+971501234567")
-                    su_role = st.radio(
-                        "Account type",
-                        ["visitor", "vendor"],
-                        format_func=lambda r: "Visitor / shopper" if r == "visitor" else "Vendor / producer",
-                        horizontal=True,
-                    )
-                    su_biz = st.text_input("Business name (vendors)", placeholder="Liwa Oasis Dates")
-                    su_lic = st.text_input("UAE trade licence ref (vendors)", placeholder="DED-AD-2026-XXXXX.pdf")
-                    su_pw = st.text_input(f"Password (min {MIN_PASSWORD_LENGTH} characters)", type="password")
-                    su_pw2 = st.text_input("Confirm password", type="password")
-                    send_code = st.form_submit_button("Send WhatsApp code", type="primary", width="stretch")
-                if send_code:
-                    errors = []
-                    if not su_name.strip():
-                        errors.append("Full name is required.")
-                    try:
-                        su_email = normalize_email(su_email)
-                        if db.find_user_by_login(su_email):
-                            errors.append("An account with this email already exists. Sign in instead.")
-                    except ValueError as exc:
-                        errors.append(str(exc))
-                    if su_role == "vendor" and not su_biz.strip():
-                        errors.append("Business name is required for vendor accounts.")
-                    if len(su_pw) < MIN_PASSWORD_LENGTH:
-                        errors.append(f"Password must be at least {MIN_PASSWORD_LENGTH} characters.")
-                    elif su_pw != su_pw2:
-                        errors.append("Passwords don't match.")
-                    if not errors:
-                        try:
-                            started = otp_service.start(su_phone, purpose="signup")
-                        except (ValueError, OTPError) as exc:
-                            errors.append(str(exc))
-                    if errors:
-                        for e in errors:
-                            st.error(e)
-                    else:
-                        st.session_state.pending_signup = {
-                            "challenge_id": started.challenge_id,
-                            "phone": started.phone,
-                            "demo_code": started.demo_code,
-                            "name": su_name.strip(),
-                            "email": su_email,
-                            "role": su_role,
-                            "business_name": su_biz.strip(),
-                            "trade_license": su_lic.strip(),
-                            "password": su_pw,
-                        }
-                        st.rerun()
-            else:
-                st.markdown(f"Enter the 6-digit code we sent on WhatsApp to **{pending['phone']}**.")
-                if pending.get("demo_code"):
-                    st.info(
-                        f"Demo mode — WhatsApp delivery isn't configured, so your code is **{pending['demo_code']}**."
-                    )
-                with st.form("otp_form"):
-                    code = st.text_input("Verification code", max_chars=6, placeholder="123456")
-                    verify = st.form_submit_button("Verify & create account", type="primary", width="stretch")
-                if verify:
-                    try:
-                        otp_service.verify(pending["challenge_id"], code)
-                        new_user = db.sign_up(
-                            challenge_id=pending["challenge_id"],
-                            email=pending["email"],
-                            role=pending["role"],
-                            display_name=pending["name"],
-                            password=pending["password"],
-                            business_name=pending["business_name"] or None,
-                            trade_license_url=pending["trade_license"] or None,
-                        )
-                    except (OTPError, ValueError, PermissionError) as exc:
-                        st.error(str(exc))
-                    else:
-                        st.session_state.pop("pending_signup")
-                        start_session(new_user)
-                        flash(
-                            "WhatsApp verified — account created."
-                            + (" Your vendor profile is pending admin KYC review." if new_user["role"] == "vendor" else "")
-                        )
-                        st.rerun()
-                r1, r2 = st.columns(2)
-                if r1.button("Resend code", width="stretch"):
-                    try:
-                        started = otp_service.start(pending["phone"], purpose="signup")
-                    except (ValueError, OTPError) as exc:
-                        st.error(str(exc))
-                    else:
-                        pending.update({"challenge_id": started.challenge_id, "demo_code": started.demo_code})
-                        st.toast("New code sent on WhatsApp.")
-                        st.rerun()
-                r2.button("Change details", width="stretch", on_click=cancel_signup)
+        def auth_heading(title: str, subtitle: str) -> None:
+            with st.container(horizontal=True, vertical_alignment="center", key="auth_top"):
+                st.markdown('<span class="tm-chip">AL DHAFRA HARVEST</span>', unsafe_allow_html=True, width="content")
+                st.button("✕", key="auth_close", help="Back to the market", on_click=go_to, args=(MARKET_VIEW,))
+            st.markdown(
+                f'<div class="tm-auth-title">{title}</div><p class="tm-auth-sub">{subtitle}</p>',
+                unsafe_allow_html=True,
+            )
 
-        with reset_tab:
-            pending_reset = st.session_state.get("pending_reset")
-            if otp_service.is_demo:
-                st.info(
-                    "Password reset is turned off in demo mode: on-screen codes would let anyone take over an "
-                    "account. It works once WhatsApp delivery (Twilio Verify) is configured."
+        def phone_row(prefix: str, label: str = "WhatsApp number") -> str:
+            with st.container(horizontal=True, gap="small", key=f"{prefix}_phone_row"):
+                code = st.selectbox(
+                    "Country code", list(COUNTRY_CODES), key=f"{prefix}_cc", label_visibility="collapsed"
                 )
-            elif not pending_reset:
-                st.caption("Forgot your password, or never set one? We'll send a code to your WhatsApp to confirm it's you.")
-                with st.form("reset_form"):
-                    rs_phone = st.text_input("Account WhatsApp number", placeholder="+971501234567")
-                    rs_pw = st.text_input(f"New password (min {MIN_PASSWORD_LENGTH} characters)", type="password")
-                    rs_pw2 = st.text_input("Confirm new password", type="password")
-                    send_reset = st.form_submit_button("Send reset code", type="primary", width="stretch")
-                if send_reset:
-                    started = None
-                    if len(rs_pw) < MIN_PASSWORD_LENGTH:
-                        st.error(f"Password must be at least {MIN_PASSWORD_LENGTH} characters.")
-                    elif rs_pw != rs_pw2:
-                        st.error("Passwords don't match.")
-                    else:
-                        try:
-                            started = otp_service.start(rs_phone, purpose="password_reset")
-                        except (ValueError, OTPError) as exc:
-                            st.error(str(exc))
-                    if started:
-                        st.session_state.pending_reset = {
-                            "challenge_id": started.challenge_id,
-                            "phone": started.phone,
-                            "demo_code": started.demo_code,
-                            "password": rs_pw,
-                        }
-                        st.rerun()
-            else:
-                st.markdown(f"Enter the 6-digit code we sent on WhatsApp to **{pending_reset['phone']}**.")
-                if pending_reset.get("demo_code"):
-                    st.info(
-                        f"Demo mode — WhatsApp delivery isn't configured, so your code is **{pending_reset['demo_code']}**."
+                local = st.text_input(label, placeholder="50 123 4567", key=f"{prefix}_phone", label_visibility="collapsed")
+            return compose_phone(COUNTRY_CODES[code], local)
+
+        def auth_links(*links: tuple[str, str]) -> None:
+            with st.container(horizontal=True, key="auth_links"):
+                for label, mode in links:
+                    st.button(label, type="tertiary", on_click=set_auth_mode, args=(mode,))
+
+        def fine_print() -> None:
+            st.markdown(
+                '<p class="tm-fine">By continuing you agree to the Al Dhafra Harvest Terms &amp; Privacy Policy '
+                "and to receive verification codes on WhatsApp.</p>",
+                unsafe_allow_html=True,
+            )
+
+        with st.container(key="auth_card"):
+            if auth_mode == "signin":
+                auth_heading("Sign In", "Welcome back. Use your WhatsApp number or email to share photos and check out.")
+                method = (
+                    st.segmented_control(
+                        "Sign in with",
+                        ["WhatsApp", "Email"],
+                        default="WhatsApp",
+                        key="auth_login_method",
+                        label_visibility="collapsed",
                     )
-                with st.form("reset_otp_form"):
-                    rs_code = st.text_input("WhatsApp code", max_chars=6, placeholder="123456")
-                    confirm_reset = st.form_submit_button("Verify & set password", type="primary", width="stretch")
-                if confirm_reset:
+                    or "WhatsApp"
+                )
+                with st.form("signin_form", border=False):
+                    if method == "WhatsApp":
+                        login_id = phone_row("signin")
+                    else:
+                        login_id = st.text_input("Email", placeholder="you@example.ae", label_visibility="collapsed")
+                    login_pw = st.text_input("Password", type="password", placeholder="Password", label_visibility="collapsed")
+                    submitted = st.form_submit_button("Sign in", type="primary", width="stretch")
+                if submitted:
                     try:
-                        otp_service.verify(pending_reset["challenge_id"], rs_code)
-                        user = db.reset_password(pending_reset["challenge_id"], pending_reset["password"])
-                    except (OTPError, ValueError, PermissionError) as exc:
+                        user = db.authenticate(login_id, login_pw)
+                    except PermissionError as exc:
                         st.error(str(exc))
                     else:
-                        st.session_state.pop("pending_reset")
-                        start_session(user)
-                        flash(f"Password set — welcome back, {user['display_name']}!")
-                        st.rerun()
-                q1, q2 = st.columns(2)
-                if q1.button("Send a new code", width="stretch"):
-                    try:
-                        started = otp_service.start(pending_reset["phone"], purpose="password_reset")
-                    except (ValueError, OTPError) as exc:
-                        st.error(str(exc))
-                    else:
-                        pending_reset.update({"challenge_id": started.challenge_id, "demo_code": started.demo_code})
-                        st.toast("New code sent on WhatsApp.")
-                        st.rerun()
-                q2.button("Use a different number", width="stretch", on_click=cancel_reset)
+                        if user:
+                            start_session(user)
+                            flash(f"Welcome back, {user['display_name']}!")
+                            st.rerun()
+                        else:
+                            st.error("Email/number or password is incorrect.")
+                auth_links(("Forgot password?", "reset"), ("New here? Create an account", "signup"))
+                fine_print()
+                if SHOW_DEMO_ACCOUNTS:
+                    with st.expander("Demo accounts"):
+                        st.caption(f"Password for every demo account: `{DEMO_PASSWORD}`")
+                        for u in db.list_users():
+                            if u["email"] in DEMO_ACCOUNT_EMAILS:
+                                st.caption(f"{u['role'].title()} — `{u['email']}` • `{u['phone']}`")
+
+            elif auth_mode == "signup":
+                pending = st.session_state.get("pending_signup")
+                if not pending:
+                    auth_heading("Create Account", "We'll send a 6-digit code to your WhatsApp to get started.")
+                    su_role = (
+                        st.segmented_control(
+                            "Account type",
+                            ["visitor", "vendor"],
+                            format_func=lambda r: "Visitor / shopper" if r == "visitor" else "Vendor / producer",
+                            default="visitor",
+                            key="auth_signup_role",
+                            label_visibility="collapsed",
+                        )
+                        or "visitor"
+                    )
+                    with st.form("signup_form", border=False):
+                        su_name = st.text_input("Full name", placeholder="Full name", label_visibility="collapsed")
+                        su_phone = phone_row("signup")
+                        su_email = st.text_input("Email", placeholder="Email", label_visibility="collapsed")
+                        su_biz = su_lic = ""
+                        if su_role == "vendor":
+                            su_biz = st.text_input(
+                                "Business name", placeholder="Business name, e.g. Liwa Oasis Dates", label_visibility="collapsed"
+                            )
+                            su_lic = st.text_input(
+                                "UAE trade licence ref",
+                                placeholder="UAE trade licence ref (optional)",
+                                label_visibility="collapsed",
+                            )
+                        su_pw = st.text_input(
+                            f"Password (min {MIN_PASSWORD_LENGTH} characters)",
+                            type="password",
+                            placeholder=f"Password (min {MIN_PASSWORD_LENGTH} characters)",
+                            label_visibility="collapsed",
+                        )
+                        su_pw2 = st.text_input(
+                            "Confirm password", type="password", placeholder="Confirm password", label_visibility="collapsed"
+                        )
+                        send_code = st.form_submit_button("Send WhatsApp code", type="primary", width="stretch")
+                    if send_code:
+                        errors = []
+                        if not su_name.strip():
+                            errors.append("Full name is required.")
+                        try:
+                            su_email = normalize_email(su_email)
+                            if db.find_user_by_login(su_email):
+                                errors.append("An account with this email already exists. Sign in instead.")
+                        except ValueError as exc:
+                            errors.append(str(exc))
+                        if su_role == "vendor" and not su_biz.strip():
+                            errors.append("Business name is required for vendor accounts.")
+                        if len(su_pw) < MIN_PASSWORD_LENGTH:
+                            errors.append(f"Password must be at least {MIN_PASSWORD_LENGTH} characters.")
+                        elif su_pw != su_pw2:
+                            errors.append("Passwords don't match.")
+                        if not errors:
+                            try:
+                                started = otp_service.start(su_phone, purpose="signup")
+                            except (ValueError, OTPError) as exc:
+                                errors.append(str(exc))
+                        if errors:
+                            for e in errors:
+                                st.error(e)
+                        else:
+                            st.session_state.pending_signup = {
+                                "challenge_id": started.challenge_id,
+                                "phone": started.phone,
+                                "demo_code": started.demo_code,
+                                "name": su_name.strip(),
+                                "email": su_email,
+                                "role": su_role,
+                                "business_name": su_biz.strip(),
+                                "trade_license": su_lic.strip(),
+                                "password": su_pw,
+                            }
+                            st.rerun()
+                    auth_links(("Already have an account? Sign in", "signin"))
+                    fine_print()
+                else:
+                    auth_heading(
+                        "Enter Code", f"We sent a 6-digit code on WhatsApp to <b>{html.escape(pending['phone'])}</b>."
+                    )
+                    if pending.get("demo_code"):
+                        st.info(
+                            f"Demo mode — WhatsApp delivery isn't configured, so your code is **{pending['demo_code']}**."
+                        )
+                    with st.form("otp_form", border=False):
+                        code = st.text_input(
+                            "Verification code", max_chars=6, placeholder="6-digit code", label_visibility="collapsed"
+                        )
+                        verify = st.form_submit_button("Verify & create account", type="primary", width="stretch")
+                    if verify:
+                        try:
+                            otp_service.verify(pending["challenge_id"], code)
+                            new_user = db.sign_up(
+                                challenge_id=pending["challenge_id"],
+                                email=pending["email"],
+                                role=pending["role"],
+                                display_name=pending["name"],
+                                password=pending["password"],
+                                business_name=pending["business_name"] or None,
+                                trade_license_url=pending["trade_license"] or None,
+                            )
+                        except (OTPError, ValueError, PermissionError) as exc:
+                            st.error(str(exc))
+                        else:
+                            st.session_state.pop("pending_signup")
+                            start_session(new_user)
+                            flash(
+                                "WhatsApp verified — account created."
+                                + (" Your vendor profile is pending admin KYC review." if new_user["role"] == "vendor" else "")
+                            )
+                            st.rerun()
+                    with st.container(horizontal=True, key="auth_links"):
+                        if st.button("Resend code", type="tertiary"):
+                            try:
+                                started = otp_service.start(pending["phone"], purpose="signup")
+                            except (ValueError, OTPError) as exc:
+                                st.error(str(exc))
+                            else:
+                                pending.update({"challenge_id": started.challenge_id, "demo_code": started.demo_code})
+                                st.toast("New code sent on WhatsApp.")
+                                st.rerun()
+                        st.button("Change details", type="tertiary", on_click=cancel_signup)
+
+            else:
+                pending_reset = st.session_state.get("pending_reset")
+                if otp_service.is_demo:
+                    auth_heading("Reset Password", "Forgot your password, or never set one?")
+                    st.info(
+                        "Password reset is turned off in demo mode: on-screen codes would let anyone take over an "
+                        "account. It works once WhatsApp delivery (Twilio Verify) is configured."
+                    )
+                    auth_links(("Back to sign in", "signin"))
+                elif not pending_reset:
+                    auth_heading(
+                        "Reset Password",
+                        "Forgot your password, or never set one? We'll send a code to your WhatsApp to confirm it's you.",
+                    )
+                    with st.form("reset_form", border=False):
+                        rs_phone = phone_row("reset", "Account WhatsApp number")
+                        rs_pw = st.text_input(
+                            f"New password (min {MIN_PASSWORD_LENGTH} characters)",
+                            type="password",
+                            placeholder=f"New password (min {MIN_PASSWORD_LENGTH} characters)",
+                            label_visibility="collapsed",
+                        )
+                        rs_pw2 = st.text_input(
+                            "Confirm new password", type="password", placeholder="Confirm new password", label_visibility="collapsed"
+                        )
+                        send_reset = st.form_submit_button("Send reset code", type="primary", width="stretch")
+                    if send_reset:
+                        started = None
+                        if len(rs_pw) < MIN_PASSWORD_LENGTH:
+                            st.error(f"Password must be at least {MIN_PASSWORD_LENGTH} characters.")
+                        elif rs_pw != rs_pw2:
+                            st.error("Passwords don't match.")
+                        else:
+                            try:
+                                started = otp_service.start(rs_phone, purpose="password_reset")
+                            except (ValueError, OTPError) as exc:
+                                st.error(str(exc))
+                        if started:
+                            st.session_state.pending_reset = {
+                                "challenge_id": started.challenge_id,
+                                "phone": started.phone,
+                                "demo_code": started.demo_code,
+                                "password": rs_pw,
+                            }
+                            st.rerun()
+                    auth_links(("Back to sign in", "signin"))
+                    fine_print()
+                else:
+                    auth_heading(
+                        "Enter Code",
+                        f"We sent a 6-digit code on WhatsApp to <b>{html.escape(pending_reset['phone'])}</b>.",
+                    )
+                    if pending_reset.get("demo_code"):
+                        st.info(
+                            f"Demo mode — WhatsApp delivery isn't configured, so your code is **{pending_reset['demo_code']}**."
+                        )
+                    with st.form("reset_otp_form", border=False):
+                        rs_code = st.text_input(
+                            "WhatsApp code", max_chars=6, placeholder="6-digit code", label_visibility="collapsed"
+                        )
+                        confirm_reset = st.form_submit_button("Verify & set password", type="primary", width="stretch")
+                    if confirm_reset:
+                        try:
+                            otp_service.verify(pending_reset["challenge_id"], rs_code)
+                            user = db.reset_password(pending_reset["challenge_id"], pending_reset["password"])
+                        except (OTPError, ValueError, PermissionError) as exc:
+                            st.error(str(exc))
+                        else:
+                            st.session_state.pop("pending_reset")
+                            start_session(user)
+                            flash(f"Password set — welcome back, {user['display_name']}!")
+                            st.rerun()
+                    with st.container(horizontal=True, key="auth_links"):
+                        if st.button("Send a new code", type="tertiary"):
+                            try:
+                                started = otp_service.start(pending_reset["phone"], purpose="password_reset")
+                            except (ValueError, OTPError) as exc:
+                                st.error(str(exc))
+                            else:
+                                pending_reset.update({"challenge_id": started.challenge_id, "demo_code": started.demo_code})
+                                st.toast("New code sent on WhatsApp.")
+                                st.rerun()
+                        st.button("Use a different number", type="tertiary", on_click=cancel_reset)
 
 
 # ===========================================================================

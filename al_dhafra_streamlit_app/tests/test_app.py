@@ -24,7 +24,7 @@ def _nav(at):
 
 
 def _button(at, label):
-    return next(b for b in at.button if b.label == label)
+    return next(b for b in at.button if b.label == label and b.key != "tm_signin")
 
 
 def _input(at, label):
@@ -33,7 +33,8 @@ def _input(at, label):
 
 def _sign_in(at, login, password=DEMO_PASSWORD):
     _nav(at).set_value("👤 Account").run()
-    _input(at, "Email or WhatsApp number").input(login)
+    at.segmented_control(key="auth_login_method").set_value("Email").run()
+    _input(at, "Email").input(login)
     _input(at, "Password").input(password)
     _button(at, "Sign in").click().run()
     assert not at.exception
@@ -70,8 +71,22 @@ def test_search_filters_market(app):
     assert any("No products match" in w.value for w in app.warning)
 
 
+def test_header_sign_in_button_and_whatsapp_login(app):
+    next(b for b in app.button if b.key == "tm_signin").click().run()
+    assert _nav(app).value == "👤 Account"
+    app.selectbox(key="signin_cc").set_value("🇦🇪 +971")
+    app.text_input(key="signin_phone").input("050 111 2233")
+    _input(app, "Password").input(DEMO_PASSWORD)
+    _button(app, "Sign in").click().run()
+    assert not app.exception
+    assert any("Amna" in s.value for s in app.sidebar.markdown)
+    assert any(b.key == "tm_account" and b.label == "AA" for b in app.button)
+    assert not any(b.key == "tm_signin" for b in app.button)
+
+
 def test_signup_with_whatsapp_otp(app):
     _nav(app).set_value("👤 Account").run()
+    _button(app, "New here? Create an account").click().run()
     _input(app, "Full name").input("Saeed Al Nuaimi")
     _input(app, "Email").input("saeed@example.ae")
     _input(app, "WhatsApp number").input("0551234567")
@@ -89,6 +104,7 @@ def test_signup_with_whatsapp_otp(app):
 
 def test_forgot_password_disabled_in_demo_mode(app):
     _nav(app).set_value("👤 Account").run()
+    _button(app, "Forgot password?").click().run()
     assert any("Password reset is turned off in demo mode" in i.value for i in app.info)
     assert not any(t.label == "Account WhatsApp number" for t in app.text_input)
 
