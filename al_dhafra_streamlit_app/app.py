@@ -1241,18 +1241,16 @@ elif active_tab == ACCOUNT_VIEW:
                 login_pw = st.text_input("Password", type="password")
                 submitted = st.form_submit_button("Sign in", type="primary", width="stretch")
             if submitted:
-                fails = st.session_state.get("signin_failures", 0)
-                if fails >= 5:
-                    st.error("Too many failed attempts. Reload the page and try again.")
-                else:
+                try:
                     user = db.authenticate(login_id, login_pw)
+                except PermissionError as exc:
+                    st.error(str(exc))
+                else:
                     if user:
-                        st.session_state.signin_failures = 0
                         st.session_state.current_user_id = user["id"]
                         flash(f"Welcome back, {user['display_name']}!")
                         st.rerun()
                     else:
-                        st.session_state.signin_failures = fails + 1
                         st.error("Email/number or password is incorrect.")
             if SHOW_DEMO_ACCOUNTS:
                 with st.expander("Demo accounts"):

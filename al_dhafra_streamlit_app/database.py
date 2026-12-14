@@ -47,6 +47,8 @@ OFFICIAL_CONSENT_STATEMENT = (
 
 SELF_SERVICE_ROLES = ("visitor", "vendor")
 MIN_PASSWORD_LENGTH = 8
+MAX_FAILED_SIGN_INS = 5
+SIGN_IN_LOCKOUT_MINUTES = 15
 PASSWORD_HASH_ITERATIONS = 200_000
 _PHONE_RE = re.compile(r"^\+[1-9]\d{7,14}$")
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -420,8 +422,26 @@ class AlDhafraDB:
         return dict(row) if row else None
 
     def authenticate(self, identifier: str, password: str) -> Optional[Dict[str, Any]]:
-        """Return the user for a valid email/phone + password pair, else None. Every attempt is audited."""
+        """Return the user for a valid email/phone + password pair, else None. Every attempt is audited.
+
+        Raises PermissionError while the account is locked after repeated failures."""
         user = self.find_user_by_login(identifier)
+        if user:
+            with self.connect() as conn:
+                recent_failures = conn.execute(
+                    """
+                    SELECT COUNT(*) FROM audit_events
+                    WHERE event_type = 'sign_in_failed' AND entity_id = ? AND timestamp >= ?
+                      AND timestamp > COALESCE(
+                          (SELECT MAX(timestamp) FROM audit_events
+                           WHERE event_type = 'user_signed_in' AND entity_id = ?), '')
+                    """,
+                    (user["id"], utc_now_iso(timedelta(minutes=-SIGN_IN_LOCKOUT_MINUTES)), user["id"]),
+                ).fetchone()[0]
+            if recent_failures >= MAX_FAILED_SIGN_INS:
+                raise PermissionError(
+                    f"Too many failed sign-in attempts. Try again in {SIGN_IN_LOCKOUT_MINUTES} minutes."
+                )
         ok = bool(user) and verify_password(password, user.get("password_hash"))
         with self.connect() as conn:
             self._log_event(

@@ -115,3 +115,13 @@ def test_delivery_details_saved_with_order(db):
     order = db.list_buyer_payments(buyer["id"])[0]
     assert order["delivery"] == delivery
     assert order["order_number"].startswith("ADH-")
+
+
+def test_sign_in_locks_after_repeated_failures(db):
+    from database import MAX_FAILED_SIGN_INS
+
+    for _ in range(MAX_FAILED_SIGN_INS):
+        assert db.authenticate("amna.visitor@liwa.ae", "wrong-password") is None
+    with pytest.raises(PermissionError):
+        db.authenticate("amna.visitor@liwa.ae", DEMO_PASSWORD)
+    assert db.authenticate("apiary@liwahoney.ae", DEMO_PASSWORD)
