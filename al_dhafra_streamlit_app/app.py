@@ -62,7 +62,13 @@ def get_services():
     matcher = VisualMatcher()
     seed_if_empty(db, matcher)
     otp_provider = provider_from_config(
-        read_config("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_VERIFY_SERVICE_SID")
+        read_config(
+            "TWILIO_API_KEY",
+            "TWILIO_API_SECRET",
+            "TWILIO_ACCOUNT_SID",
+            "TWILIO_AUTH_TOKEN",
+            "TWILIO_VERIFY_SERVICE_SID",
+        )
     )
     return db, matcher, OTPService(db, otp_provider)
 

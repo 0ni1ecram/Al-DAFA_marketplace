@@ -64,9 +64,10 @@ class TwilioVerifyProvider:
     name = "twilio_verify"
     base_url = "https://verify.twilio.com/v2/Services"
 
-    def __init__(self, account_sid: str, auth_token: str, service_sid: str, timeout: float = 10.0) -> None:
-        self.account_sid = account_sid
-        self.auth_token = auth_token
+    def __init__(self, username: str, password: str, service_sid: str, timeout: float = 10.0) -> None:
+        # Basic auth: an API key SID + secret, or an Account SID + Auth Token.
+        self.username = username
+        self.password = password
         self.service_sid = service_sid
         self.timeout = timeout
 
@@ -76,7 +77,7 @@ class TwilioVerifyProvider:
             data=urllib.parse.urlencode(data).encode(),
             method="POST",
         )
-        token = base64.b64encode(f"{self.account_sid}:{self.auth_token}".encode()).decode()
+        token = base64.b64encode(f"{self.username}:{self.password}".encode()).decode()
         req.add_header("Authorization", f"Basic {token}")
         req.add_header("Content-Type", "application/x-www-form-urlencoded")
         try:
@@ -100,11 +101,15 @@ class TwilioVerifyProvider:
 
 
 def provider_from_config(config: Mapping[str, str]):
-    sid = config.get("TWILIO_ACCOUNT_SID")
-    token = config.get("TWILIO_AUTH_TOKEN")
+    """Twilio Verify when a service SID and credentials are set (API key preferred), else on-screen demo codes."""
     service = config.get("TWILIO_VERIFY_SERVICE_SID")
-    if sid and token and service:
-        return TwilioVerifyProvider(sid, token, service)
+    credential_pairs = [
+        (config.get("TWILIO_API_KEY"), config.get("TWILIO_API_SECRET")),
+        (config.get("TWILIO_ACCOUNT_SID"), config.get("TWILIO_AUTH_TOKEN")),
+    ]
+    for username, password in credential_pairs:
+        if service and username and password:
+            return TwilioVerifyProvider(username, password, service)
     return DemoProvider()
 
 

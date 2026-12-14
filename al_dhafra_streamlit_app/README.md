@@ -32,10 +32,16 @@ Set `AL_DHAFRA_DEMO_ACCOUNTS=0` to hide the demo-account list on the sign-in scr
 Set these as environment variables or in `.streamlit/secrets.toml` / Streamlit Cloud **Secrets** to send real WhatsApp codes via [Twilio Verify](https://www.twilio.com/docs/verify/whatsapp):
 
 ```toml
-TWILIO_ACCOUNT_SID = "AC..."
-TWILIO_AUTH_TOKEN = "..."
 TWILIO_VERIFY_SERVICE_SID = "VA..."
+# Recommended: an API key (Console → Account → API keys & tokens)
+TWILIO_API_KEY = "SK..."
+TWILIO_API_SECRET = "..."
+# Or, instead of the API key: your Account SID + Auth Token
+# TWILIO_ACCOUNT_SID = "AC..."
+# TWILIO_AUTH_TOKEN = "..."
 ```
+
+The Verify service must have the WhatsApp channel enabled.
 
 Without them the app runs in **demo mode**: the code is shown on screen instead of being sent. The sidebar shows which mode is active.
 

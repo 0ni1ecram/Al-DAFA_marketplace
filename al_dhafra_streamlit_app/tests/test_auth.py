@@ -191,3 +191,17 @@ def test_password_reset_clears_sign_in_lockout(db):
     otp.verify(started.challenge_id, provider.last_code)
     db.reset_password(started.challenge_id, "freshpass123")
     assert db.authenticate("amna.visitor@liwa.ae", "freshpass123")
+
+
+def test_provider_from_config_prefers_api_key():
+    from otp import DemoProvider, TwilioVerifyProvider, provider_from_config
+
+    assert isinstance(provider_from_config({}), DemoProvider)
+    assert isinstance(provider_from_config({"TWILIO_API_KEY": "SKx", "TWILIO_API_SECRET": "s"}), DemoProvider)
+    p = provider_from_config(
+        {"TWILIO_API_KEY": "SKx", "TWILIO_API_SECRET": "s", "TWILIO_VERIFY_SERVICE_SID": "VAx",
+         "TWILIO_ACCOUNT_SID": "ACx", "TWILIO_AUTH_TOKEN": "t"}
+    )
+    assert isinstance(p, TwilioVerifyProvider) and p.username == "SKx"
+    p = provider_from_config({"TWILIO_ACCOUNT_SID": "ACx", "TWILIO_AUTH_TOKEN": "t", "TWILIO_VERIFY_SERVICE_SID": "VAx"})
+    assert isinstance(p, TwilioVerifyProvider) and p.username == "ACx"
