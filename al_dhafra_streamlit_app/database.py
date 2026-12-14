@@ -27,7 +27,10 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, Generator, List, Optional, Tuple
 
-DEFAULT_DB_PATH = os.getenv("AL_DHAFRA_DB_PATH", "al_dhafra_platform.db")
+DEFAULT_DB_PATH = os.getenv(
+    "AL_DHAFRA_DB_PATH",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "al_dhafra_platform.db"),
+)
 PLATFORM_FEE_RATE = 0.05  # 5% marketplace fee split at checkout
 
 OFFICIAL_CONSENT_STATEMENT = (
@@ -364,9 +367,12 @@ class AlDhafraDB:
         status: Optional[str] = "active",
         category: Optional[str] = None,
         vendor_id: Optional[str] = None,
+        active_vendors_only: bool = False,
     ) -> List[Dict[str, Any]]:
         clauses = []
         params: List[Any] = []
+        if active_vendors_only:
+            clauses.append("v.status = 'active'")
         if status:
             clauses.append("p.status = ?")
             params.append(status)
@@ -609,6 +615,16 @@ class AlDhafraDB:
         if decision not in ("approved", "rejected"):
             raise ValueError("Decision must be 'approved' or 'rejected'")
         with self.connect() as conn:
+            owner = conn.execute(
+                """
+                SELECT 1 FROM photos ph
+                JOIN vendors v ON ph.matched_vendor_id = v.id
+                WHERE ph.id = ? AND v.user_id = ?
+                """,
+                (photo_id, vendor_user_id),
+            ).fetchone()
+            if not owner:
+                raise PermissionError("Only the matched vendor can review this photo.")
             # Verify authorization is still active before approving
             if decision == "approved":
                 auth = conn.execute(
@@ -671,10 +687,38 @@ class AlDhafraDB:
         processor_txn_id = f"pi_ae_{payment_id[:12]}"
         now = utc_now_iso()
 
+        # Re-price every line from the catalog: client-side cart prices/vendors are never trusted.
+        priced_items: List[Dict[str, Any]] = []
+        with self.connect() as conn:
+            for item in cart_items:
+                qty = int(item["qty"])
+                if qty < 1:
+                    raise ValueError("Quantity must be at least 1.")
+                prod = conn.execute(
+                    """
+                    SELECT p.id, p.name, p.price, p.vendor_id, v.business_name
+                    FROM products p JOIN vendors v ON p.vendor_id = v.id
+                    WHERE p.id = ? AND p.status = 'active' AND v.status = 'active'
+                    """,
+                    (item["product_id"],),
+                ).fetchone()
+                if not prod:
+                    raise ValueError(f"Product '{item.get('name', item['product_id'])}' is no longer available.")
+                priced_items.append(
+                    {
+                        "product_id": prod["id"],
+                        "name": prod["name"],
+                        "vendor_id": prod["vendor_id"],
+                        "vendor_name": prod["business_name"],
+                        "price": float(prod["price"]),
+                        "qty": qty,
+                    }
+                )
+
         vendor_totals: Dict[str, float] = {}
         gross_total = 0.0
-        for item in cart_items:
-            line_total = round(float(item["price"]) * int(item["qty"]), 2)
+        for item in priced_items:
+            line_total = round(item["price"] * item["qty"], 2)
             gross_total = round(gross_total + line_total, 2)
             vid = item["vendor_id"]
             vendor_totals[vid] = round(vendor_totals.get(vid, 0.0) + line_total, 2)
@@ -699,7 +743,7 @@ class AlDhafraDB:
                     currency,
                     payment_method,
                     processor_txn_id,
-                    json.dumps(cart_items),
+                    json.dumps(priced_items),
                     now,
                 ),
             )

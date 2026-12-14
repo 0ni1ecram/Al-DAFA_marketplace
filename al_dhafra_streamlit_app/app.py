@@ -7,8 +7,14 @@ Deployable directly to Streamlit Community Cloud or Docker/AWS ECS (Blue-Green).
 
 from __future__ import annotations
 
+import base64
+import html
+import io
+from pathlib import Path
+
 import pandas as pd
 import streamlit as st
+from PIL import Image
 
 from database import OFFICIAL_CONSENT_STATEMENT, PLATFORM_FEE_RATE, AlDhafraDB
 from seed_data import seed_if_empty
@@ -34,6 +40,17 @@ def get_services():
 
 
 db, matcher = get_services()
+
+
+def flash(message: str) -> None:
+    """Queue a toast that survives the st.rerun() that follows most actions."""
+    st.session_state.flash_message = message
+
+
+APP_DIR = Path(__file__).resolve().parent
+GUIDES_DIR = APP_DIR / "guides"
+# The interactive tutorial lives at the repo root so GitHub Pages keeps serving it as the site index.
+TUTORIAL_HTML = APP_DIR.parent / "index.html"
 
 # ---------------------------------------------------------------------------
 # Session State Initialization
@@ -62,70 +79,247 @@ if not current_user:
 is_mobile = st.session_state.layout_mode == "Mobile-First"
 max_width_css = "460px" if is_mobile else "1180px"
 frame_css = (
-    "border: 1px solid #E5D7C3; border-radius: 24px; box-shadow: 0 12px 32px rgba(31,27,24,0.08); "
-    "background: #FAF6F0; margin: 0.75rem auto; padding: 1.1rem 1rem 3rem 1rem;"
+    "border: 1px solid #EEE7E3; border-radius: 28px; box-shadow: 0 18px 40px rgba(47,47,47,0.08); "
+    "background: #FDFBFC; margin: 0.75rem auto; padding: 0 1rem 3rem 1rem;"
     if is_mobile
-    else "margin: 0 auto; padding: 1rem 2rem 3rem 2rem;"
+    else "margin: 3.25rem auto 0 auto; padding: 0 2rem 3rem 2rem;"
 )
+
+
+@st.cache_data(show_spinner=False)
+def hero_image_data_uri() -> str:
+    image = Image.open(APP_DIR / "assets" / "products" / "khalas_dates.jpg").convert("RGB")
+    image.thumbnail((520, 520))
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=80)
+    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode()
+
 
 st.markdown(
     f"""
     <style>
+    :root {{
+        --tm-ink: #2F2F2F;
+        --tm-muted: #6E6A68;
+        --tm-teal: #087371;
+        --tm-teal-dark: #065C5A;
+        --tm-mint: #A1CDC7;
+        --tm-coral: #FE624C;
+        --tm-blush: #FBF4F0;
+        --tm-salmon: #F3C4BF;
+        --tm-line: #EEE7E3;
+        --tm-serif: "DM Serif Display", Georgia, serif;
+    }}
     .block-container {{
         max-width: {max_width_css} !important;
         {frame_css}
     }}
+    [data-testid="stHeader"] {{ background: transparent; }}
+
+    /* Top bar: logo + signed-in search pill + cart bubble */
+    .tm-topbar {{
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        background: var(--tm-blush);
+        margin: 0 {'-1rem' if is_mobile else '-2rem'} 0;
+        padding: {'0.9rem 1rem' if is_mobile else '1rem 2rem'};
+        border-bottom: 1px solid var(--tm-line);
+        border-radius: {'27px 27px 0 0' if is_mobile else '0'};
+    }}
+    .tm-search {{
+        flex: 1;
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        min-width: 0;
+        background: #FFFFFF;
+        border-radius: 999px;
+        padding: 0.45rem 0.9rem 0.45rem 0.55rem;
+        box-shadow: 0 2px 8px rgba(47,47,47,0.08);
+        font-size: 0.82rem;
+        color: var(--tm-muted);
+    }}
+    .tm-search .tm-user {{ flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+    .tm-logo {{
+        font-family: var(--tm-serif);
+        line-height: 1;
+        text-align: center;
+        color: var(--tm-ink);
+        border-right: 1px solid var(--tm-line);
+        padding-right: 0.6rem;
+        white-space: nowrap;
+    }}
+    .tm-logo b {{ display: block; font-size: 0.78rem; letter-spacing: 0.14em; font-weight: 400; }}
+    .tm-logo small {{ display: block; font-size: 0.5rem; letter-spacing: 0.3em; margin-top: 2px; }}
+    .tm-cart {{
+        position: relative;
+        width: 42px;
+        height: 42px;
+        flex: none;
+        border-radius: 50%;
+        background: #FFFFFF;
+        box-shadow: 0 2px 8px rgba(47,47,47,0.08);
+        display: grid;
+        place-items: center;
+        font-size: 1.05rem;
+    }}
+    .tm-cart span {{
+        position: absolute;
+        top: -6px;
+        right: -6px;
+        min-width: 20px;
+        height: 20px;
+        padding: 0 5px;
+        border-radius: 999px;
+        background: #2E5B57;
+        color: #FFFFFF;
+        font-size: 0.68rem;
+        font-weight: 700;
+        display: grid;
+        place-items: center;
+        border: 2px solid var(--tm-blush);
+    }}
+
+    /* Hero banner */
     .dhafra-header {{
-        background: linear-gradient(135deg, #1B4332 0%, #2D6A4F 100%);
-        color: #FAF6F0;
-        padding: 1rem 1.1rem;
-        border-radius: 16px;
-        margin-bottom: 0.9rem;
+        position: relative;
+        overflow: hidden;
+        background: var(--tm-mint);
+        margin: 0 {'-1rem' if is_mobile else '-2rem'} 0.4rem;
+        padding: {'1.3rem 1rem 1.4rem' if is_mobile else '2.4rem 2rem'};
+        min-height: {'210px' if is_mobile else '250px'};
+        color: var(--tm-ink);
     }}
+    .dhafra-header::after {{
+        content: "";
+        position: absolute;
+        right: {'-2.5rem' if is_mobile else '2rem'};
+        bottom: {'-2.5rem' if is_mobile else '-3rem'};
+        width: {'190px' if is_mobile else '320px'};
+        height: {'190px' if is_mobile else '320px'};
+        border-radius: 50%;
+        background: url("{hero_image_data_uri()}") center / cover no-repeat;
+        box-shadow: 0 18px 40px rgba(6,92,90,0.25);
+    }}
+    .dhafra-header > div:first-child {{ position: relative; z-index: 1; max-width: {'62%' if is_mobile else '560px'}; }}
+    .dhafra-header .brand {{ font-size: 0.82rem; color: #2E5B57; margin-bottom: 0.35rem; }}
     .dhafra-header h2 {{
+        font-family: var(--tm-serif);
+        font-weight: 400;
+        font-size: {'1.6rem' if is_mobile else '2.4rem'};
+        line-height: 1.15;
         margin: 0;
-        font-size: {'1.25rem' if is_mobile else '1.6rem'};
-        color: #FAF6F0;
+        padding: 0;
+        color: var(--tm-ink);
     }}
-    .dhafra-header p {{
-        margin: 0.25rem 0 0 0;
-        font-size: 0.85rem;
-        opacity: 0.9;
-    }}
-    .badge-auth {{
+    .dhafra-header p {{ margin: 0.5rem 0 0; font-size: 0.86rem; color: #31413F; }}
+    .hero-badge {{
+        position: relative;
+        z-index: 1;
         display: inline-block;
-        background: #E7F5EC;
-        color: #1B4332;
-        border: 1px solid #B7E4C7;
-        padding: 0.15rem 0.5rem;
+        margin-top: 0.9rem;
+        background: var(--tm-coral);
+        color: #FFFFFF;
+        padding: 0.5rem 1.1rem;
         border-radius: 999px;
-        font-size: 0.72rem;
+        font-weight: 600;
+        font-size: 0.82rem;
+        box-shadow: 0 8px 18px -6px rgba(254,98,76,0.6);
+    }}
+
+    /* Role navigation as an underlined category row */
+    .st-key-active_view {{ width: 100% !important; border-bottom: 1px solid var(--tm-line); margin-bottom: 0.4rem; }}
+    .st-key-active_view [role="radiogroup"] {{
+        flex-wrap: wrap;
+        gap: 0 1.2rem;
+    }}
+    .st-key-active_view [role="radiogroup"] > div {{ flex: none; margin: 0; }}
+    .st-key-active_view label[data-testid="stRadioOption"] {{
+        margin: 0;
+        padding: 0.55rem 0.1rem 0.45rem;
+        border-bottom: 2px solid transparent;
+        white-space: nowrap;
+    }}
+    .st-key-active_view label[data-testid="stRadioOption"] > div > div:first-child {{ display: none; }}
+    .st-key-active_view label[data-testid="stRadioOption"] p {{
+        font-family: var(--tm-serif);
+        font-size: 1.08rem;
+        color: var(--tm-muted);
+        white-space: nowrap;
+    }}
+    .st-key-active_view label[data-selected="true"] {{ border-bottom-color: var(--tm-teal); }}
+    .st-key-active_view label[data-selected="true"] p {{ color: var(--tm-ink); }}
+
+    /* Headings */
+    h1, h2, h3, h4, h5 {{ font-family: var(--tm-serif) !important; font-weight: 400 !important; letter-spacing: 0; }}
+    .section-title {{
+        font-family: var(--tm-serif);
+        color: var(--tm-ink);
+        font-size: {'1.45rem' if is_mobile else '1.7rem'};
+        margin: 1.4rem 0 0.6rem;
+    }}
+
+    /* Cards, images and product details */
+    [class*="st-key-card_"] {{
+        border-radius: 16px !important;
+        border-color: var(--tm-line) !important;
+        background: #FFFFFF;
+        box-shadow: 0 4px 14px rgba(47,47,47,0.06);
+    }}
+    [data-testid="stImage"] img {{ border-radius: 12px; }}
+    .vendor-label {{
+        font-size: 0.7rem;
+        color: var(--tm-muted);
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
         font-weight: 600;
     }}
-    .badge-verified {{
+    .price-tag {{
+        font-weight: 700;
+        color: var(--tm-ink);
+        font-size: 1.25rem;
+        line-height: 2.6rem;
+    }}
+    [data-testid="stTab"] p {{ font-weight: 600; }}
+
+    /* Badges */
+    .badge-auth, .badge-verified, .badge-withdrawn {{
         display: inline-block;
-        background: #FFF3E0;
-        color: #9A480F;
-        border: 1px solid #F4C08A;
-        padding: 0.15rem 0.5rem;
-        border-radius: 999px;
-        font-size: 0.72rem;
+        padding: 0.18rem 0.6rem;
+        border-radius: 6px;
+        font-size: 0.7rem;
         font-weight: 600;
     }}
-    .badge-withdrawn {{
-        display: inline-block;
-        background: #FDECEC;
-        color: #9B1C1C;
-        border: 1px solid #F8B4B4;
-        padding: 0.15rem 0.5rem;
-        border-radius: 999px;
-        font-size: 0.72rem;
-        font-weight: 600;
-    }}
-    .stButton > button {{
+    .badge-auth {{ background: #E3F1EE; color: var(--tm-teal-dark); }}
+    .badge-verified {{ background: var(--tm-salmon); color: #6B2A21; }}
+    .badge-withdrawn {{ background: #FDE3DF; color: #B42318; }}
+
+    /* Buttons: coral primary CTA, teal "Add" pills, outlined secondary */
+    .stButton > button, .stFormSubmitButton > button, .stDownloadButton > button {{
         min-height: 44px;
-        border-radius: 12px;
         font-weight: 600;
+        transition: transform 0.08s ease, box-shadow 0.15s ease, background 0.15s ease;
+    }}
+    .stButton > button:active {{ transform: scale(0.98); }}
+    .stButton > button[kind="primary"], .stFormSubmitButton > button[kind="primaryFormSubmit"] {{
+        background: var(--tm-coral);
+        border-color: var(--tm-coral);
+        color: #FFFFFF;
+        box-shadow: 0 8px 18px -8px rgba(254,98,76,0.7);
+    }}
+    .stButton > button[kind="primary"]:hover {{ background: #F24E37; border-color: #F24E37; }}
+    .stButton > button[kind="secondary"] {{ border-color: var(--tm-teal); color: var(--tm-teal); background: #FFFFFF; }}
+    .stButton > button[kind="secondary"]:hover {{ background: #E3F1EE; }}
+    [class*="st-key-add_"] .stButton > button {{ background: var(--tm-teal); border-color: var(--tm-teal); color: #FFFFFF; }}
+    [class*="st-key-add_"] .stButton > button:hover {{ background: var(--tm-teal-dark); }}
+
+    /* Category pills */
+    [data-testid="stButtonGroup"] button {{ border-radius: 999px !important; padding: 0.3rem 1rem; }}
+    [data-testid="stButtonGroup"] button[aria-checked="true"] {{
+        background: var(--tm-teal) !important;
+        border-color: var(--tm-teal) !important;
+        color: #FFFFFF !important;
     }}
     </style>
     """,
@@ -169,7 +363,7 @@ with st.sidebar:
             reg_role = st.selectbox("Role", ["visitor", "vendor"])
             reg_biz = st.text_input("Business Name (Vendors only)", placeholder="Liwa Oasis Dates")
             reg_lic = st.text_input("UAE Trade License Ref (Vendors)", placeholder="DED-AD-2026-XXXXX.pdf")
-            submitted_reg = st.form_submit_button("Verify & Create Account", use_container_width=True)
+            submitted_reg = st.form_submit_button("Verify & Create Account", width="stretch")
             if submitted_reg:
                 if not reg_name or not reg_email:
                     st.error("Name and email are required.")
@@ -184,7 +378,7 @@ with st.sidebar:
                             trade_license_url=reg_lic if reg_role == "vendor" else None,
                         )
                         st.session_state.current_user_id = new_u["id"]
-                        st.success(f"Account created via {'WhatsApp OTP' if reg_role == 'visitor' else 'Email + KYC'}.")
+                        flash(f"Account created via {'WhatsApp OTP' if reg_role == 'visitor' else 'Email + KYC'}.")
                         st.rerun()
                     except Exception as exc:
                         st.error(f"Registration failed: {exc}")
@@ -196,12 +390,26 @@ with st.sidebar:
 # Compact Mobile-First Header + Role-Based Navigation Bar
 # ---------------------------------------------------------------------------
 cart_count = sum(item["qty"] for item in st.session_state.cart)
+cart_total = sum(item["price"] * item["qty"] for item in st.session_state.cart)
+live_photo_count = len(db.list_approved_visitor_photos())
 st.markdown(
     f"""
+    <div class="tm-topbar">
+        <div class="tm-search">
+            <div class="tm-logo"><b>AL DHAFRA</b><small>HARVEST</small></div>
+            <div class="tm-user">#liwafest · {html.escape(current_user['display_name'])}</div>
+            <span>🔍</span>
+        </div>
+        <div class="tm-cart">🛒<span>{cart_count}</span></div>
+    </div>
     <div class="dhafra-header">
-        <h2>🌴 Al Dhafra Market • #liwafest</h2>
-        <p>Signed in as <b>{current_user['display_name']}</b> ({current_user['role'].upper()})
-        &nbsp;•&nbsp; Mode: {st.session_state.layout_mode}</p>
+        <div>
+            <div class="brand">🌴 Al Dhafra Harvest • #liwafest</div>
+            <h2>From the dunes to your door.</h2>
+            <p>Real photos from Liwa Festival. Real producers from Al Dhafra.
+            Signed in as <b>{html.escape(current_user['display_name'])}</b> ({current_user['role'].upper()}).</p>
+            <div class="hero-badge">📷 {live_photo_count} visitor photo{'s' if live_photo_count != 1 else ''}</div>
+        </div>
     </div>
     """,
     unsafe_allow_html=True,
@@ -216,22 +424,28 @@ with ctrl_col1:
         st.session_state.layout_mode = target_mode
         st.rerun()
 with ctrl_col2:
-    st.caption(f"🛒 Cart: **{cart_count}** item(s) • AED")
+    st.caption(f"🛒 Cart: **{cart_count}** item(s) • AED {cart_total:,.2f}")
 
 # Role-based navigation tabs
-nav_options = ["🛍️ Market", "📸 Share", "🖼️ My Photos", f"🛒 Cart ({cart_count})"]
+# Option values stay stable (count shown via format_func) so the active view survives cart changes.
+nav_options = ["🛍️ Market", "📸 Share", "🖼️ My Photos", "🛒 Cart"]
 if current_user["role"] == "vendor":
     nav_options.insert(1, "🏪 Vendor Hub")
 if current_user["role"] == "admin":
     nav_options.insert(1, "🛡️ Admin Ops")
-nav_options.append("📘 Architecture")
+nav_options.append("📘 Guide")
 
 active_tab = st.radio(
     "Navigation",
     nav_options,
+    format_func=lambda opt: f"{opt} ({cart_count})" if opt == "🛒 Cart" else opt,
     horizontal=True,
     label_visibility="collapsed",
+    key="active_view",
 )
+
+if st.session_state.get("flash_message"):
+    st.toast(st.session_state.pop("flash_message"))
 
 
 # ===========================================================================
@@ -240,12 +454,12 @@ active_tab = st.radio(
 if active_tab == "🛍️ Market":
     approved_photos = db.list_approved_visitor_photos()
 
-    st.markdown("#### Real Visitor Photos from `#liwafest`")
+    st.markdown("<div class='section-title'>📷 Visitor snapshots from #liwafest</div>", unsafe_allow_html=True)
     if approved_photos:
         strip_cols = st.columns(2 if is_mobile else min(4, len(approved_photos)))
         for idx, ph in enumerate(approved_photos[:4]):
             with strip_cols[idx % len(strip_cols)]:
-                st.image(matcher.base64_to_image(ph["storage_b64"]), use_container_width=True)
+                st.image(matcher.base64_to_image(ph["storage_b64"]), width="stretch")
                 st.markdown(
                     f"<span class='badge-auth'>✓ Authorized & Revocable</span>",
                     unsafe_allow_html=True,
@@ -254,7 +468,7 @@ if active_tab == "🛍️ Market":
     else:
         st.info("No active visitor photos right now. Be the first to share a Liwa Festival moment!")
 
-    st.markdown("#### Local Producer Catalog")
+    st.markdown("<div class='section-title'>🧺 Explore local producers</div>", unsafe_allow_html=True)
     category_filter = st.segmented_control(
         "Category",
         ["All", "Dates", "Honey", "Handicrafts"],
@@ -262,7 +476,9 @@ if active_tab == "🛍️ Market":
         label_visibility="collapsed",
     ) or "All"
 
-    products = db.list_products(status="active", category=category_filter)
+    products = db.list_products(status="active", category=category_filter, active_vendors_only=True)
+    visitor_photos_by_product = {p["id"]: db.list_approved_visitor_photos(product_id=p["id"]) for p in products}
+    products.sort(key=lambda p: -len(visitor_photos_by_product[p["id"]]))
     if not products:
         st.warning("No active products found in this category.")
     else:
@@ -272,8 +488,8 @@ if active_tab == "🛍️ Market":
             cols = st.columns(grid_cols_count)
             for col, prod in zip(cols, row_products):
                 with col:
-                    with st.container(border=True):
-                        prod_visitor_photos = db.list_approved_visitor_photos(product_id=prod["id"])
+                    with st.container(border=True, key=f"card_{prod['id']}"):
+                        prod_visitor_photos = visitor_photos_by_product[prod["id"]]
 
                         tab_labels = ["Official Photo"]
                         if prod_visitor_photos:
@@ -284,12 +500,12 @@ if active_tab == "🛍️ Market":
                             if prod["official_image_b64"]:
                                 st.image(
                                     matcher.base64_to_image(prod["official_image_b64"]),
-                                    use_container_width=True,
+                                    width="stretch",
                                 )
                         if prod_visitor_photos:
                             with img_tabs[1]:
                                 vph = prod_visitor_photos[0]
-                                st.image(matcher.base64_to_image(vph["storage_b64"]), use_container_width=True)
+                                st.image(matcher.base64_to_image(vph["storage_b64"]), width="stretch")
                                 st.markdown(
                                     "<span class='badge-auth'>From a Liwa Festival visitor</span>",
                                     unsafe_allow_html=True,
@@ -301,13 +517,17 @@ if active_tab == "🛍️ Market":
                             if prod["vendor_status"] == "active"
                             else ""
                         )
-                        st.markdown(f"**{prod['name']}**  \n{prod['vendor_name']} {verified_badge}", unsafe_allow_html=True)
+                        st.markdown(
+                            f"<div class='vendor-label'>🌿 {html.escape(prod['vendor_name'])}</div>",
+                            unsafe_allow_html=True,
+                        )
+                        st.markdown(f"**{prod['name']}** {verified_badge}", unsafe_allow_html=True)
                         st.caption(prod["description"])
                         p_col, btn_col = st.columns([1, 1])
                         with p_col:
-                            st.markdown(f"### {prod['price']:.0f} AED")
+                            st.markdown(f"<div class='price-tag'>AED {prod['price']:.0f}</div>", unsafe_allow_html=True)
                         with btn_col:
-                            if st.button("Add to Cart", key=f"add_{prod['id']}", use_container_width=True):
+                            if st.button("Add to Cart", key=f"add_{prod['id']}", width="stretch"):
                                 existing = next(
                                     (c for c in st.session_state.cart if c["product_id"] == prod["id"]),
                                     None,
@@ -325,7 +545,7 @@ if active_tab == "🛍️ Market":
                                             "qty": 1,
                                         }
                                     )
-                                st.toast(f"Added {prod['name']} to cart")
+                                flash(f"Added {prod['name']} to cart")
                                 st.rerun()
 
 
@@ -363,12 +583,12 @@ elif active_tab == "📸 Share":
 
     if uploaded is not None:
         pil_img = matcher.decode_image(uploaded.getvalue())
-        st.image(pil_img, caption="Preview", use_container_width=True)
+        st.image(pil_img, caption="Preview", width="stretch")
 
         # Quality Pre-Filter + 512-D Visual Matching
         quality = matcher.assess_quality(pil_img)
         query_vec = matcher.embed_image(pil_img)
-        active_catalog = db.list_products(status="active")
+        active_catalog = db.list_products(status="active", active_vendors_only=True)
         candidates, latency_ms = matcher.match_against_catalog(query_vec, active_catalog, top_k=5)
 
         q_col1, q_col2 = st.columns(2)
@@ -404,7 +624,7 @@ elif active_tab == "📸 Share":
             "Authorize & Submit Photo",
             type="primary",
             disabled=(not consent_checked or chosen_candidate is None),
-            use_container_width=True,
+            width="stretch",
         ):
             assert chosen_candidate is not None
             # Check vendor auto-approve threshold (>90% policy)
@@ -453,16 +673,16 @@ elif active_tab == "🖼️ My Photos":
             with st.container(border=True):
                 c1, c2 = st.columns([1, 2])
                 with c1:
-                    st.image(matcher.base64_to_image(ph["storage_b64"]), use_container_width=True)
+                    st.image(matcher.base64_to_image(ph["storage_b64"]), width="stretch")
                 with c2:
                     st.markdown(f"**{ph['product_name'] or 'Unmatched Product'}**")
                     st.caption(f"Vendor: {ph['vendor_name'] or 'N/A'} • {ph['festival_location']}")
                     st.caption(f"Photo status: `{ph['status']}` • Match: {ph['match_confidence']*100:.1f}%")
                     if ph["auth_status"] == "active":
                         st.markdown("<span class='badge-auth'>Authorization Active</span>", unsafe_allow_html=True)
-                        if st.button("Withdraw Authorization & Remove", key=f"withdraw_{ph['id']}", use_container_width=True):
+                        if st.button("Withdraw Authorization & Remove", key=f"withdraw_{ph['id']}", width="stretch"):
                             db.withdraw_photo_authorization(current_user["id"], ph["id"])
-                            st.warning("Authorization withdrawn. Photo removed from public display and logged.")
+                            flash("Authorization withdrawn. Photo removed from public display and logged.")
                             st.rerun()
                     else:
                         st.markdown("<span class='badge-withdrawn'>Authorization Withdrawn</span>", unsafe_allow_html=True)
@@ -500,34 +720,34 @@ elif active_tab == "🏪 Vendor Hub":
                 st.success("All caught up! No pending visitor photos waiting for review.")
             else:
                 b1, b2 = st.columns(2)
-                if b1.button(f"✓ Bulk Approve All ({len(pending)})", type="primary", use_container_width=True):
+                if b1.button(f"✓ Bulk Approve All ({len(pending)})", type="primary", width="stretch"):
                     for ph in pending:
                         if ph["auth_status"] == "active":
                             db.vendor_review_photo(current_user["id"], ph["id"], "approved")
-                    st.success("Approved all pending matches!")
+                    flash("Approved all pending matches!")
                     st.rerun()
-                if b2.button("✕ Bulk Reject All", use_container_width=True):
+                if b2.button("✕ Bulk Reject All", width="stretch"):
                     for ph in pending:
                         db.vendor_review_photo(current_user["id"], ph["id"], "rejected")
-                    st.info("Rejected all pending matches.")
+                    flash("Rejected all pending matches.")
                     st.rerun()
 
                 for ph in pending:
                     with st.container(border=True):
-                        st.image(matcher.base64_to_image(ph["storage_b64"]), use_container_width=True)
+                        st.image(matcher.base64_to_image(ph["storage_b64"]), width="stretch")
                         st.markdown(
                             f"**Candidate for:** {ph['product_name']}  \n"
                             f"Confidence: **{ph['match_confidence']*100:.1f}%** • Clarity: {ph['quality_score']:.0f}/100  \n"
                             f"Uploaded by {ph['uploader_name']} at {ph['festival_location']}"
                         )
                         a_col, r_col = st.columns(2)
-                        if a_col.button("✓ Confirm & Display", key=f"app_{ph['id']}", type="primary", use_container_width=True):
+                        if a_col.button("✓ Confirm & Display", key=f"app_{ph['id']}", type="primary", width="stretch"):
                             db.vendor_review_photo(current_user["id"], ph["id"], "approved")
-                            st.toast("Photo published to product page!")
+                            flash("Photo published to product page!")
                             st.rerun()
-                        if r_col.button("✕ Reject Match", key=f"rej_{ph['id']}", use_container_width=True):
+                        if r_col.button("✕ Reject Match", key=f"rej_{ph['id']}", width="stretch"):
                             db.vendor_review_photo(current_user["id"], ph["id"], "rejected")
-                            st.toast("Photo rejected.")
+                            flash("Photo rejected.")
                             st.rerun()
 
         with v_tab2:
@@ -536,11 +756,11 @@ elif active_tab == "🏪 Vendor Hub":
                 st.info("No live visitor photos displayed yet.")
             for ph in live_photos:
                 with st.container(border=True):
-                    st.image(matcher.base64_to_image(ph["storage_b64"]), use_container_width=True)
+                    st.image(matcher.base64_to_image(ph["storage_b64"]), width="stretch")
                     st.caption(f"{ph['product_name']} • Authorized by {ph['uploader_name']}")
-                    if st.button("Remove from Product Page", key=f"rem_{ph['id']}", use_container_width=True):
+                    if st.button("Remove from Product Page", key=f"rem_{ph['id']}", width="stretch"):
                         db.vendor_review_photo(current_user["id"], ph["id"], "rejected")
-                        st.info("Photo removed from display.")
+                        flash("Photo removed from display.")
                         st.rerun()
 
         with v_tab3:
@@ -555,7 +775,7 @@ elif active_tab == "🏪 Vendor Hub":
                     p_price = st.number_input("Price (AED)", min_value=5.0, value=90.0, step=5.0)
                     p_desc = st.text_area("Description")
                     p_img = st.file_uploader("Official Product Photo", type=["jpg", "jpeg", "png"])
-                    if st.form_submit_button("Create Product", use_container_width=True):
+                    if st.form_submit_button("Create Product", width="stretch"):
                         if not p_name or not p_img:
                             st.error("Product name and an official photo are required for visual matching.")
                         else:
@@ -565,7 +785,7 @@ elif active_tab == "🏪 Vendor Hub":
                             db.create_product(
                                 current_user["id"], vendor["id"], p_name, p_cat, p_price, p_desc, b64, emb
                             )
-                            st.success(f"Created '{p_name}' with 512-D visual embedding!")
+                            flash(f"Created '{p_name}' with 512-D visual embedding!")
                             st.rerun()
 
         with v_tab4:
@@ -576,7 +796,7 @@ elif active_tab == "🏪 Vendor Hub":
                 df_po = pd.DataFrame(payouts)[
                     ["created_at", "amount", "currency", "payment_method", "status", "processor_transfer_id"]
                 ]
-                st.dataframe(df_po, use_container_width=True, hide_index=True)
+                st.dataframe(df_po, width="stretch", hide_index=True)
             else:
                 st.info("No payouts yet. Purchases of your products will automatically split here.")
 
@@ -584,7 +804,7 @@ elif active_tab == "🏪 Vendor Hub":
 # ===========================================================================
 # VIEW 5: CART & HOSTED-FIELD SPLIT CHECKOUT (PAYMENTS -> PAYOUTS)
 # ===========================================================================
-elif active_tab.startswith("🛒 Cart"):
+elif active_tab == "🛒 Cart":
     st.markdown("#### Cart & Marketplace Split Checkout")
     if not st.session_state.cart:
         st.info("Your cart is empty. Browse **🛍️ Market** to add local Al Dhafra products.")
@@ -614,18 +834,25 @@ elif active_tab.startswith("🛒 Cart"):
             ["Apple Pay (UAE)", "Google Pay", "nol Pay", "Hosted Card Field (Stripe Connect / Primer)"],
         )
 
-        if st.button(f"Pay {subtotal:,.2f} AED Securely", type="primary", use_container_width=True):
-            result = db.process_split_payment(
-                buyer_id=current_user["id"],
-                cart_items=st.session_state.cart,
-                payment_method=pay_method,
-            )
-            st.session_state.cart = []
-            st.success(
-                f"Payment completed! Processor Txn: `{result['processor_txn_id']}` • "
-                f"{len(result['payouts'])} vendor split transfer(s) dispatched."
-            )
-            st.rerun()
+        if st.button(f"Pay {subtotal:,.2f} AED Securely", type="primary", width="stretch"):
+            try:
+                result = db.process_split_payment(
+                    buyer_id=current_user["id"],
+                    cart_items=st.session_state.cart,
+                    payment_method=pay_method,
+                )
+            except ValueError as exc:
+                st.error(f"Checkout failed: {exc} Please remove it from your cart and try again.")
+            else:
+                st.session_state.cart = []
+                st.session_state.last_order_msg = (
+                    f"Payment completed! Processor Txn: `{result['processor_txn_id']}` • "
+                    f"{len(result['payouts'])} vendor split transfer(s) dispatched."
+                )
+                st.rerun()
+
+    if st.session_state.get("last_order_msg"):
+        st.success(st.session_state.pop("last_order_msg"))
 
     st.markdown("#### My Order History")
     orders = db.list_buyer_payments(current_user["id"])
@@ -653,11 +880,11 @@ elif active_tab == "🛡️ Admin Ops":
                 st.caption(f"Owner: {v['display_name']} • License: `{v['trade_license_url']}`")
                 k1, k2 = st.columns(2)
                 if v["status"] != "active":
-                    if k1.button("✓ Approve KYC", key=f"kyc_ok_{v['id']}", type="primary", use_container_width=True):
+                    if k1.button("✓ Approve KYC", key=f"kyc_ok_{v['id']}", type="primary", width="stretch"):
                         db.update_vendor_status(current_user["id"], v["id"], "active")
                         st.rerun()
                 if v["status"] != "suspended":
-                    if k2.button("Suspend", key=f"kyc_sus_{v['id']}", use_container_width=True):
+                    if k2.button("Suspend", key=f"kyc_sus_{v['id']}", width="stretch"):
                         db.update_vendor_status(current_user["id"], v["id"], "suspended")
                         st.rerun()
 
@@ -672,7 +899,7 @@ elif active_tab == "🛡️ Admin Ops":
         else:
             st.error(f"Discrepancy detected: {rec['discrepancy']:.2f} AED")
         if rec["rows"]:
-            st.dataframe(pd.DataFrame(rec["rows"]), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(rec["rows"]), width="stretch", hide_index=True)
 
     with a_tab3:
         etype = st.selectbox("Filter Entity Type", ["all", "photo", "payment", "payout", "vendor", "product", "user"])
@@ -690,42 +917,63 @@ elif active_tab == "🛡️ Admin Ops":
                     for e in events
                 ]
             )
-            st.dataframe(df_ev, use_container_width=True, hide_index=True)
+            st.dataframe(df_ev, width="stretch", hide_index=True)
 
     with a_tab4:
         st.markdown("##### Zero-Downtime Blue-Green Deployment Control")
         st.info(f"Live Production Router Target: **{st.session_state.active_env}**")
         bg1, bg2 = st.columns(2)
-        if bg1.button("Switch Traffic → GREEN (v1.1.0)", type="primary", use_container_width=True):
+        if bg1.button("Switch Traffic → GREEN (v1.1.0)", type="primary", width="stretch"):
             st.session_state.active_env = "GREEN (v1.1.0 - Validated)"
-            st.success("Load balancer cutover complete in <1s with zero dropped requests.")
+            flash("Load balancer cutover complete in <1s with zero dropped requests.")
             st.rerun()
-        if bg2.button("Instant Rollback → BLUE (v1.0.0)", use_container_width=True):
+        if bg2.button("Instant Rollback → BLUE (v1.0.0)", width="stretch"):
             st.session_state.active_env = "BLUE (v1.0.0 - Stable)"
-            st.warning("Instant rollback executed to untouched BLUE environment.")
+            flash("Instant rollback executed to untouched BLUE environment.")
             st.rerun()
 
 
 # ===========================================================================
 # VIEW 7: STEP-BY-STEP ARCHITECTURE & MODELS OF CHOICE
 # ===========================================================================
-elif active_tab == "📘 Architecture":
-    st.markdown("#### Step-by-Step Functions & Models of Choice")
-    st.markdown(
-        """
-        1. **Step 1 — Visitor Upload + Explicit Revocable Consent (`photos` + `authorizations`)**
-           - Replaces illegal Instagram scraping with UAE Federal Decree-Law No. 38 of 2021 compliant opt-in consent.
-           - Mobile camera (`st.camera_input`) or gallery upload + mandatory authorization checkbox + 1-tap withdrawal.
-        2. **Step 2 — 512-D Visual Recognition Matching (`visual_matcher.py`)**
-           - **Production Model**: OpenAI **CLIP ViT-B/32** (`512-D` L2-normalized vectors, `<100ms` cosine similarity).
-           - **Streamlit Cloud Default**: Deterministic **512-D Multi-Scale Visual Descriptor** (Pillow + NumPy spatial RGB/HSV + edge orientation histograms) with identical cosine-similarity contract and zero GPU requirement.
-           - Includes automatic **image clarity pre-filter** (Laplacian sharpness + resolution floor).
-        3. **Step 3 — Vendor Confirmation & Curation (`Vendor Hub`)**
-           - Top 3–5 matches route to the vendor with confidence scores, individual/bulk approve & reject, and optional **Auto-Approve (>90%)** with post-hoc removal rights.
-        4. **Step 4 — Relational ACID Core, Split Payments & Zero-Downtime Ops (`database.py`)**
-           - **Database**: 8-table relational schema (`users`, `vendors`, `products`, `photos`, `authorizations`, `payments`, `payouts`, `audit_events`) with strict foreign keys (`SQLite` locally, drop-in `PostgreSQL/Supabase` in production).
-           - **Auth**: Managed RBAC (`Clerk` / `Supabase Auth` + `Telesign` WhatsApp OTP for visitors, UAE trade license / `uqudo` KYC for vendors).
-           - **Payments**: Hosted-field PCI DSS Level 4 checkout (`Stripe Connect` / `Primer`) splitting vendor payouts at transaction time.
-           - **Deployment**: Blue-Green zero-downtime routing + `pgroll` backward-compatible schema migrations.
-        """
+elif active_tab == "📘 Guide":
+    st.markdown("#### Platform Guide, Design Mockups & Architecture")
+    g_tab1, g_tab2, g_tab3, g_tab4, g_tab5 = st.tabs(
+        ["Interactive Tutorial", "Storefront Mockup", "DB Wireframe", "24h Activity Loop", "Architecture"]
     )
+    guide_height = 900 if is_mobile else 1100
+    with g_tab1:
+        st.caption("Guided role simulation: Visitor → Vendor → Admin with a live 8-table database view.")
+        if TUTORIAL_HTML.exists():
+            st.iframe(TUTORIAL_HTML, height=guide_height)
+        else:
+            st.info("Interactive tutorial (index.html) is not bundled with this deployment.")
+    with g_tab2:
+        st.caption("Original \"Al Dhafra Harvest\" storefront design this app's styling is based on.")
+        st.iframe(GUIDES_DIR / "local_harvest_storefront.html", height=guide_height)
+    with g_tab3:
+        st.caption("Relational schema wireframe for the 8 core tables and their foreign keys.")
+        st.iframe(GUIDES_DIR / "relational_db_wireframe.html", height=guide_height)
+    with g_tab4:
+        st.caption("24-hour loop: visitor upload → vendor confirmation → buyer purchase → payout.")
+        st.iframe(GUIDES_DIR / "activity_loop_24h.html", height=guide_height)
+    with g_tab5:
+        st.markdown("#### Step-by-Step Functions & Models of Choice")
+        st.markdown(
+            """
+            1. **Step 1 — Visitor Upload + Explicit Revocable Consent (`photos` + `authorizations`)**
+               - Replaces illegal Instagram scraping with UAE Federal Decree-Law No. 38 of 2021 compliant opt-in consent.
+               - Mobile camera (`st.camera_input`) or gallery upload + mandatory authorization checkbox + 1-tap withdrawal.
+            2. **Step 2 — 512-D Visual Recognition Matching (`visual_matcher.py`)**
+               - **Production Model**: OpenAI **CLIP ViT-B/32** (`512-D` L2-normalized vectors, `<100ms` cosine similarity).
+               - **Streamlit Cloud Default**: Deterministic **512-D Multi-Scale Visual Descriptor** (Pillow + NumPy spatial RGB/HSV + edge orientation histograms) with identical cosine-similarity contract and zero GPU requirement.
+               - Includes automatic **image clarity pre-filter** (Laplacian sharpness + resolution floor).
+            3. **Step 3 — Vendor Confirmation & Curation (`Vendor Hub`)**
+               - Top 3–5 matches route to the vendor with confidence scores, individual/bulk approve & reject, and optional **Auto-Approve (>90%)** with post-hoc removal rights.
+            4. **Step 4 — Relational ACID Core, Split Payments & Zero-Downtime Ops (`database.py`)**
+               - **Database**: 8-table relational schema (`users`, `vendors`, `products`, `photos`, `authorizations`, `payments`, `payouts`, `audit_events`) with strict foreign keys (`SQLite` locally, drop-in `PostgreSQL/Supabase` in production).
+               - **Auth**: Managed RBAC (`Clerk` / `Supabase Auth` + `Telesign` WhatsApp OTP for visitors, UAE trade license / `uqudo` KYC for vendors).
+               - **Payments**: Hosted-field PCI DSS Level 4 checkout (`Stripe Connect` / `Primer`) splitting vendor payouts at transaction time.
+               - **Deployment**: Blue-Green zero-downtime routing + `pgroll` backward-compatible schema migrations.
+            """
+        )

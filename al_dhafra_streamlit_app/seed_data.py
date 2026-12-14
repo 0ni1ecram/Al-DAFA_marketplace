@@ -1,13 +1,17 @@
 """
-Seed realistic Al Dhafra Festival (#liwafest) data & clean Pillow product imagery
-so the Streamlit app works immediately out of the box with zero external broken links.
+Seed realistic Al Dhafra Festival (#liwafest) data so the Streamlit app works
+immediately out of the box with zero external broken links.
+
+Hero products use the bundled festival photography in `assets/products/`;
+products without a bundled photo fall back to clean Pillow-drawn imagery.
 """
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Tuple
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageEnhance
 
 from database import AlDhafraDB
 from visual_matcher import VisualMatcher
@@ -63,6 +67,28 @@ def _make_product_card_image(
     draw.rectangle([28, h - 54, w - 28, h - 24], fill=(31, 27, 24))
     draw.text((40, h - 46), label, fill=(250, 246, 240))
     return img
+
+
+PRODUCT_ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "products"
+
+
+def _load_product_photo(filename: str) -> Image.Image:
+    return Image.open(PRODUCT_ASSETS_DIR / filename).convert("RGB")
+
+
+def _make_visitor_shot(
+    img: Image.Image,
+    crop_box: Tuple[float, float, float, float],
+    rotation: float,
+    brightness: float,
+) -> Image.Image:
+    """Simulate a handheld visitor photo of a product: off-centre crop, slight tilt, different exposure."""
+    w, h = img.size
+    left, top, right, bottom = crop_box
+    shot = img.crop((int(left * w), int(top * h), int(right * w), int(bottom * h)))
+    shot = shot.rotate(rotation, resample=Image.Resampling.BICUBIC)
+    shot = ImageEnhance.Brightness(shot).enhance(brightness)
+    return shot.resize((640, 480), Image.Resampling.LANCZOS)
 
 
 def seed_if_empty(db: AlDhafraDB, matcher: VisualMatcher) -> None:
@@ -136,7 +162,7 @@ def seed_if_empty(db: AlDhafraDB, matcher: VisualMatcher) -> None:
             "Dates",
             85.0,
             "Sun-ripened Khalas dates harvested from family palm groves in Liwa Oasis.",
-            _make_product_card_image((246, 232, 212), (138, 75, 28), (218, 193, 158), "dates", "Khalas Dates • Al Dhafra Farms"),
+            _load_product_photo("khalas_dates.jpg"),
         ),
         (
             vendor1_user["id"],
@@ -154,7 +180,7 @@ def seed_if_empty(db: AlDhafraDB, matcher: VisualMatcher) -> None:
             "Honey",
             180.0,
             "Unfiltered single-origin Sidr honey harvested near desert wadis.",
-            _make_product_card_image((253, 243, 214), (204, 138, 16), (235, 211, 154), "honey", "Sidr Raw Honey • Liwa Apiary"),
+            _load_product_photo("sidr_honey.jpg"),
         ),
         (
             vendor3_user["id"],
@@ -163,7 +189,7 @@ def seed_if_empty(db: AlDhafraDB, matcher: VisualMatcher) -> None:
             "Handicrafts",
             260.0,
             "Authentic camel-wool geometric weaving crafted by Al Dhafra artisans.",
-            _make_product_card_image((244, 228, 224), (158, 27, 27), (214, 194, 184), "sadu", "Al-Sadu Runner • Bani Yas Collective"),
+            _load_product_photo("sadu_runner.jpg"),
         ),
         (
             vendor3_user["id"],
@@ -183,42 +209,30 @@ def seed_if_empty(db: AlDhafraDB, matcher: VisualMatcher) -> None:
         pid = db.create_product(uid, vid, name, cat, price, desc, b64, emb, status="active")
         created_products.append((pid, vid, name, pil_img, emb))
 
-    # 3. Seed 1 approved visitor photo + 1 pending match for Vendor Dashboard demo
-    dates_pid, dates_vid, dates_name, dates_img, dates_emb = created_products[0]
-    visitor_dates_img = _make_product_card_image(
-        (242, 224, 198), (148, 82, 32), (208, 184, 148), "dates", "#liwafest Visitor Shot • Held at Date Souq"
-    )
-    vis_emb = matcher.embed_image(visitor_dates_img)
-    vis_b64 = matcher.image_to_base64(visitor_dates_img)
-    photo_id_1, _ = db.upload_photo_with_authorization(
-        uploader_id=visitor["id"],
-        storage_b64=vis_b64,
-        embedding_vector=vis_emb,
-        matched_product_id=dates_pid,
-        matched_vendor_id=dates_vid,
-        match_confidence=matcher.cosine_similarity(vis_emb, dates_emb),
-        candidate_matches=[{"product_id": dates_pid, "product_name": dates_name, "confidence": 0.96}],
-        festival_location="Liwa Date Souq Booth #14",
-        quality_score=91.2,
-        auto_approved=False,
-    )
-    db.vendor_review_photo(vendor1_user["id"], photo_id_1, "approved")
-
-    honey_pid, honey_vid, honey_name, _, honey_emb = created_products[2]
-    visitor_honey_img = _make_product_card_image(
-        (250, 238, 204), (196, 130, 18), (228, 202, 148), "honey", "#liwafest Visitor Shot • Honey Tasting Tent"
-    )
-    h_emb = matcher.embed_image(visitor_honey_img)
-    h_b64 = matcher.image_to_base64(visitor_honey_img)
-    db.upload_photo_with_authorization(
-        uploader_id=visitor["id"],
-        storage_b64=h_b64,
-        embedding_vector=h_emb,
-        matched_product_id=honey_pid,
-        matched_vendor_id=honey_vid,
-        match_confidence=matcher.cosine_similarity(h_emb, honey_emb),
-        candidate_matches=[{"product_id": honey_pid, "product_name": honey_name, "confidence": 0.94}],
-        festival_location="Liwa Honey Pavilion",
-        quality_score=88.5,
-        auto_approved=False,
-    )
+    # 3. Seed visitor photos: 2 approved (Market strip) + 1 pending match (Vendor Hub demo)
+    by_name = {name: (pid, vid, name, img, emb) for pid, vid, name, img, emb in created_products}
+    visitor_seeds = [
+        ("Khalas Premium Liwa Dates (1 kg)", (0.06, 0.05, 0.94, 0.97), -3.0, 1.06, "Liwa Date Souq Booth #14", "approved"),
+        ("Handwoven Al-Sadu Table Runner", (0.10, 0.08, 0.95, 0.96), 2.5, 0.95, "Al-Sadu Artisan Tent", "approved"),
+        ("Sidr Mountain Raw Honey (500 g)", (0.08, 0.04, 0.92, 0.95), -2.0, 1.04, "Liwa Honey Pavilion", "pending"),
+    ]
+    vendor_user_by_vendor = {v1["id"]: vendor1_user["id"], v2["id"]: vendor2_user["id"], v3["id"]: vendor3_user["id"]}
+    for prod_name, crop_box, rotation, brightness, location, final_status in visitor_seeds:
+        pid, vid, name, prod_img, prod_emb = by_name[prod_name]
+        shot = _make_visitor_shot(prod_img, crop_box, rotation, brightness)
+        shot_emb = matcher.embed_image(shot)
+        confidence = matcher.cosine_similarity(shot_emb, prod_emb)
+        photo_id, _ = db.upload_photo_with_authorization(
+            uploader_id=visitor["id"],
+            storage_b64=matcher.image_to_base64(shot),
+            embedding_vector=shot_emb,
+            matched_product_id=pid,
+            matched_vendor_id=vid,
+            match_confidence=confidence,
+            candidate_matches=[{"product_id": pid, "product_name": name, "confidence": round(confidence, 4)}],
+            festival_location=location,
+            quality_score=matcher.assess_quality(shot).clarity_score,
+            auto_approved=False,
+        )
+        if final_status == "approved":
+            db.vendor_review_photo(vendor_user_by_vendor[vid], photo_id, "approved")
