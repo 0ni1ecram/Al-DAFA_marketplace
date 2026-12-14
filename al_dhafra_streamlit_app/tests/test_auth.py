@@ -1,8 +1,28 @@
+import secrets
+
 import pytest
 
 from database import normalize_phone, verify_password
 from otp import OTP_MAX_ATTEMPTS, OTPError, OTPService
 from seed_data import DEMO_PASSWORD
+
+
+class RecordingProvider:
+    """Stands in for real WhatsApp delivery: keeps the last code instead of showing it."""
+
+    name = "test"
+
+    def __init__(self):
+        self.last_code = None
+
+    def send(self, phone):
+        self.last_code = f"{secrets.randbelow(10**6):06d}"
+        return None, self.last_code
+
+
+def _reset_service(db):
+    provider = RecordingProvider()
+    return OTPService(db, provider), provider
 
 
 def _verified_challenge(db, phone="+971551234567"):
@@ -132,11 +152,12 @@ def test_password_reset_via_whatsapp_otp(db):
         email="legacy@liwa.ae", phone="050 777 8899", role="visitor", display_name="Legacy Visitor"
     )
     assert not legacy.get("password_hash")
-    otp = OTPService(db)
+    otp, provider = _reset_service(db)
     started = otp.start("0507778899", purpose="password_reset")
+    assert started.demo_code is None
     with pytest.raises(PermissionError):
         db.reset_password(started.challenge_id, "newpass123")
-    otp.verify(started.challenge_id, started.demo_code)
+    otp.verify(started.challenge_id, provider.last_code)
     user = db.reset_password(started.challenge_id, "newpass123")
     assert user["id"] == legacy["id"] and user["phone"] == "+971507778899" and user["phone_verified_at"]
     assert db.authenticate("legacy@liwa.ae", "newpass123")
@@ -145,8 +166,13 @@ def test_password_reset_via_whatsapp_otp(db):
         db.reset_password(started.challenge_id, "another123")
 
 
+def test_password_reset_disabled_with_demo_codes(db):
+    with pytest.raises(OTPError):
+        OTPService(db).start("0501112233", purpose="password_reset")
+
+
 def test_password_reset_rejects_unknown_or_shared_numbers(db):
-    otp = OTPService(db)
+    otp, _ = _reset_service(db)
     with pytest.raises(OTPError):
         otp.start("+971559998877", purpose="password_reset")
     for i in range(2):
@@ -160,8 +186,8 @@ def test_password_reset_clears_sign_in_lockout(db):
 
     for _ in range(MAX_FAILED_SIGN_INS):
         db.authenticate("amna.visitor@liwa.ae", "wrong-password")
-    otp = OTPService(db)
+    otp, provider = _reset_service(db)
     started = otp.start("0501112233", purpose="password_reset")
-    otp.verify(started.challenge_id, started.demo_code)
+    otp.verify(started.challenge_id, provider.last_code)
     db.reset_password(started.challenge_id, "freshpass123")
     assert db.authenticate("amna.visitor@liwa.ae", "freshpass123")

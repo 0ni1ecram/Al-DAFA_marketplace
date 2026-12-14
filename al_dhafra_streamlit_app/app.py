@@ -1363,7 +1363,12 @@ elif active_tab == ACCOUNT_VIEW:
 
         with reset_tab:
             pending_reset = st.session_state.get("pending_reset")
-            if not pending_reset:
+            if otp_service.is_demo:
+                st.info(
+                    "Password reset is turned off in demo mode: on-screen codes would let anyone take over an "
+                    "account. It works once WhatsApp delivery (Twilio Verify) is configured."
+                )
+            elif not pending_reset:
                 st.caption("Forgot your password, or never set one? We'll send a code to your WhatsApp to confirm it's you.")
                 with st.form("reset_form"):
                     rs_phone = st.text_input("Account WhatsApp number", placeholder="+971501234567")

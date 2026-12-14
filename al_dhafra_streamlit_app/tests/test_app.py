@@ -87,18 +87,10 @@ def test_signup_with_whatsapp_otp(app):
     assert any("Saeed Al Nuaimi" in s.value for s in app.sidebar.markdown)
 
 
-def test_forgot_password_with_whatsapp_otp(app):
+def test_forgot_password_disabled_in_demo_mode(app):
     _nav(app).set_value("👤 Account").run()
-    _input(app, "Account WhatsApp number").input("0501112233")
-    _input(app, "New password (min 8 characters)").input("newpass123")
-    _input(app, "Confirm new password").input("newpass123")
-    _button(app, "Send reset code").click().run()
-    assert not app.error, [e.value for e in app.error]
-    demo = next(i.value for i in app.info if "Demo mode" in i.value)
-    _input(app, "WhatsApp code").input(demo.split("**")[1])
-    _button(app, "Verify & set password").click().run()
-    assert not app.exception
-    assert any("Amna" in s.value for s in app.sidebar.markdown)
+    assert any("Password reset is turned off in demo mode" in i.value for i in app.info)
+    assert not any(t.label == "Account WhatsApp number" for t in app.text_input)
 
 
 def test_add_to_cart_and_checkout(app):
