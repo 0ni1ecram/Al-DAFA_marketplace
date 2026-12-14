@@ -231,10 +231,8 @@ st.markdown(
     /* Role navigation as an underlined category row */
     .st-key-active_view {{ width: 100% !important; border-bottom: 1px solid var(--tm-line); margin-bottom: 0.4rem; }}
     .st-key-active_view [role="radiogroup"] {{
-        flex-wrap: nowrap;
-        overflow-x: auto;
+        flex-wrap: wrap;
         gap: 0 1.2rem;
-        scrollbar-width: none;
     }}
     .st-key-active_view [role="radiogroup"] > div {{ flex: none; margin: 0; }}
     .st-key-active_view label[data-testid="stRadioOption"] {{
