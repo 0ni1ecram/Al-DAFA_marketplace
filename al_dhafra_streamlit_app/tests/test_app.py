@@ -105,3 +105,9 @@ def test_add_to_cart_and_checkout(app):
     assert any("Payment completed" in s.value and "ADH-" in s.value for s in app.success)
     assert _nav(app).value == "🛒 Cart"
     assert "🛒 Cart (0)" in _nav(app).options
+
+    _nav(app).set_value("🛍️ Market").run()
+    _button(app, "Add to Cart").click().run()
+    _nav(app).set_value("🛒 Cart").run()
+    assert not any("Payment completed" in s.value for s in app.success)
+    assert any(b.label == "Proceed to checkout" for b in app.button)

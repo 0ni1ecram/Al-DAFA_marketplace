@@ -928,6 +928,8 @@ elif active_tab == CART_VIEW:
         return subtotal
 
     step = st.session_state.checkout_step
+    if st.session_state.cart:
+        st.session_state.pop("last_order", None)
     last_order = st.session_state.get("last_order")
 
     if last_order:
