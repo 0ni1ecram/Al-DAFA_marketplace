@@ -1,9 +1,16 @@
 [theme]
-primaryColor = "#5E3A2B"
-backgroundColor = "#FCF8F2"
-secondaryBackgroundColor = "#F1E7D9"
-textColor = "#2E241D"
-font = "sans serif"
+base = "light"
+primaryColor = "#087371"
+backgroundColor = "#FDFBFC"
+secondaryBackgroundColor = "#FBF4F0"
+textColor = "#2F2F2F"
+linkColor = "#087371"
+borderColor = "#EEE7E3"
+font = "DM Sans:https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap, sans-serif"
+headingFont = "DM Serif Display:https://fonts.googleapis.com/css2?family=DM+Serif+Display&display=swap, serif"
+headingFontWeights = [400, 400, 400, 400, 400, 400]
+baseRadius = "12px"
+buttonRadius = "999px"
 
 [browser]
 gatherUsageStats = false

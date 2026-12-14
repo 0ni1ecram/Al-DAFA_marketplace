@@ -7,11 +7,14 @@ Deployable directly to Streamlit Community Cloud or Docker/AWS ECS (Blue-Green).
 
 from __future__ import annotations
 
+import base64
 import html
+import io
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+from PIL import Image
 
 from database import OFFICIAL_CONSENT_STATEMENT, PLATFORM_FEE_RATE, AlDhafraDB
 from seed_data import seed_if_empty
@@ -76,141 +79,249 @@ if not current_user:
 is_mobile = st.session_state.layout_mode == "Mobile-First"
 max_width_css = "460px" if is_mobile else "1180px"
 frame_css = (
-    "border: 1px solid #E5D7C3; border-radius: 24px; box-shadow: 0 12px 32px rgba(31,27,24,0.08); "
-    "background: #FAF6F0; margin: 0.75rem auto; padding: 1.1rem 1rem 3rem 1rem;"
+    "border: 1px solid #EEE7E3; border-radius: 28px; box-shadow: 0 18px 40px rgba(47,47,47,0.08); "
+    "background: #FDFBFC; margin: 0.75rem auto; padding: 0 1rem 3rem 1rem;"
     if is_mobile
-    else "margin: 0 auto; padding: 1rem 2rem 3rem 2rem;"
+    else "margin: 3.25rem auto 0 auto; padding: 0 2rem 3rem 2rem;"
 )
+
+
+@st.cache_data(show_spinner=False)
+def hero_image_data_uri() -> str:
+    image = Image.open(APP_DIR / "assets" / "products" / "khalas_dates.jpg").convert("RGB")
+    image.thumbnail((520, 520))
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=80)
+    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode()
+
 
 st.markdown(
     f"""
     <style>
+    :root {{
+        --tm-ink: #2F2F2F;
+        --tm-muted: #6E6A68;
+        --tm-teal: #087371;
+        --tm-teal-dark: #065C5A;
+        --tm-mint: #A1CDC7;
+        --tm-coral: #FE624C;
+        --tm-blush: #FBF4F0;
+        --tm-salmon: #F3C4BF;
+        --tm-line: #EEE7E3;
+        --tm-serif: "DM Serif Display", Georgia, serif;
+    }}
     .block-container {{
         max-width: {max_width_css} !important;
         {frame_css}
     }}
+    [data-testid="stHeader"] {{ background: transparent; }}
+
+    /* Top bar: logo + signed-in search pill + cart bubble */
+    .tm-topbar {{
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        background: var(--tm-blush);
+        margin: 0 {'-1rem' if is_mobile else '-2rem'} 0;
+        padding: {'0.9rem 1rem' if is_mobile else '1rem 2rem'};
+        border-bottom: 1px solid var(--tm-line);
+        border-radius: {'27px 27px 0 0' if is_mobile else '0'};
+    }}
+    .tm-search {{
+        flex: 1;
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        min-width: 0;
+        background: #FFFFFF;
+        border-radius: 999px;
+        padding: 0.45rem 0.9rem 0.45rem 0.55rem;
+        box-shadow: 0 2px 8px rgba(47,47,47,0.08);
+        font-size: 0.82rem;
+        color: var(--tm-muted);
+    }}
+    .tm-search .tm-user {{ flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+    .tm-logo {{
+        font-family: var(--tm-serif);
+        line-height: 1;
+        text-align: center;
+        color: var(--tm-ink);
+        border-right: 1px solid var(--tm-line);
+        padding-right: 0.6rem;
+        white-space: nowrap;
+    }}
+    .tm-logo b {{ display: block; font-size: 0.78rem; letter-spacing: 0.14em; font-weight: 400; }}
+    .tm-logo small {{ display: block; font-size: 0.5rem; letter-spacing: 0.3em; margin-top: 2px; }}
+    .tm-cart {{
+        position: relative;
+        width: 42px;
+        height: 42px;
+        flex: none;
+        border-radius: 50%;
+        background: #FFFFFF;
+        box-shadow: 0 2px 8px rgba(47,47,47,0.08);
+        display: grid;
+        place-items: center;
+        font-size: 1.05rem;
+    }}
+    .tm-cart span {{
+        position: absolute;
+        top: -6px;
+        right: -6px;
+        min-width: 20px;
+        height: 20px;
+        padding: 0 5px;
+        border-radius: 999px;
+        background: #2E5B57;
+        color: #FFFFFF;
+        font-size: 0.68rem;
+        font-weight: 700;
+        display: grid;
+        place-items: center;
+        border: 2px solid var(--tm-blush);
+    }}
+
+    /* Hero banner */
     .dhafra-header {{
-        background: linear-gradient(105deg, #5E3A2B 0%, #7A4F38 100%);
-        color: #F1E7D9;
-        padding: {'1.1rem 1.1rem' if is_mobile else '1.8rem 2.2rem'};
-        border-radius: {'18px' if is_mobile else '2rem'};
-        margin-bottom: 0.9rem;
-        box-shadow: 0 8px 20px -6px rgba(60, 40, 25, 0.18);
         position: relative;
         overflow: hidden;
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.75rem;
-        align-items: center;
-        justify-content: space-between;
+        background: var(--tm-mint);
+        margin: 0 {'-1rem' if is_mobile else '-2rem'} 0.4rem;
+        padding: {'1.3rem 1rem 1.4rem' if is_mobile else '2.4rem 2rem'};
+        min-height: {'210px' if is_mobile else '250px'};
+        color: var(--tm-ink);
     }}
     .dhafra-header::after {{
-        content: '🌴';
+        content: "";
         position: absolute;
-        right: 1.5rem;
-        bottom: -1.2rem;
-        font-size: {'5rem' if is_mobile else '8rem'};
-        opacity: 0.08;
-        transform: rotate(10deg);
-        pointer-events: none;
+        right: {'-2.5rem' if is_mobile else '2rem'};
+        bottom: {'-2.5rem' if is_mobile else '-3rem'};
+        width: {'190px' if is_mobile else '320px'};
+        height: {'190px' if is_mobile else '320px'};
+        border-radius: 50%;
+        background: url("{hero_image_data_uri()}") center / cover no-repeat;
+        box-shadow: 0 18px 40px rgba(6,92,90,0.25);
     }}
-    .dhafra-header .brand {{
-        font-size: 0.75rem;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        color: #D9C5A7;
-        margin: 0 0 0.2rem 0;
-    }}
+    .dhafra-header > div:first-child {{ position: relative; z-index: 1; max-width: {'62%' if is_mobile else '560px'}; }}
+    .dhafra-header .brand {{ font-size: 0.82rem; color: #2E5B57; margin-bottom: 0.35rem; }}
     .dhafra-header h2 {{
+        font-family: var(--tm-serif);
+        font-weight: 400;
+        font-size: {'1.6rem' if is_mobile else '2.4rem'};
+        line-height: 1.15;
         margin: 0;
         padding: 0;
-        font-weight: 600;
-        letter-spacing: -0.02em;
-        font-size: {'1.3rem' if is_mobile else '1.8rem'};
-        color: #F1E7D9;
+        color: var(--tm-ink);
     }}
-    .dhafra-header p {{
-        margin: 0.3rem 0 0 0;
-        font-size: 0.85rem;
-        color: #F1E7D9CC;
-        max-width: 520px;
-    }}
+    .dhafra-header p {{ margin: 0.5rem 0 0; font-size: 0.86rem; color: #31413F; }}
     .hero-badge {{
-        background: #4B6F4E;
+        position: relative;
+        z-index: 1;
+        display: inline-block;
+        margin-top: 0.9rem;
+        background: var(--tm-coral);
         color: #FFFFFF;
-        padding: 0.45rem 1.1rem;
-        border-radius: 40px;
+        padding: 0.5rem 1.1rem;
+        border-radius: 999px;
         font-weight: 600;
-        font-size: 0.8rem;
+        font-size: 0.82rem;
+        box-shadow: 0 8px 18px -6px rgba(254,98,76,0.6);
+    }}
+
+    /* Role navigation as an underlined category row */
+    .st-key-active_view {{ width: 100% !important; border-bottom: 1px solid var(--tm-line); margin-bottom: 0.4rem; }}
+    .st-key-active_view [role="radiogroup"] {{
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        gap: 0 1.2rem;
+        scrollbar-width: none;
+    }}
+    .st-key-active_view [role="radiogroup"] > div {{ flex: none; margin: 0; }}
+    .st-key-active_view label[data-testid="stRadioOption"] {{
+        margin: 0;
+        padding: 0.55rem 0.1rem 0.45rem;
+        border-bottom: 2px solid transparent;
         white-space: nowrap;
-        box-shadow: 0 6px 14px -4px rgba(30, 58, 30, 0.5);
     }}
+    .st-key-active_view label[data-testid="stRadioOption"] > div > div:first-child {{ display: none; }}
+    .st-key-active_view label[data-testid="stRadioOption"] p {{
+        font-family: var(--tm-serif);
+        font-size: 1.08rem;
+        color: var(--tm-muted);
+        white-space: nowrap;
+    }}
+    .st-key-active_view label[data-selected="true"] {{ border-bottom-color: var(--tm-teal); }}
+    .st-key-active_view label[data-selected="true"] p {{ color: var(--tm-ink); }}
+
+    /* Headings */
+    h1, h2, h3, h4, h5 {{ font-family: var(--tm-serif) !important; font-weight: 400 !important; letter-spacing: 0; }}
     .section-title {{
-        color: #5E3A2B;
-        font-weight: 600;
-        font-size: 1.15rem;
-        margin: 1.1rem 0 0.5rem 0;
+        font-family: var(--tm-serif);
+        color: var(--tm-ink);
+        font-size: {'1.45rem' if is_mobile else '1.7rem'};
+        margin: 1.4rem 0 0.6rem;
     }}
+
+    /* Cards, images and product details */
+    [class*="st-key-card_"] {{
+        border-radius: 16px !important;
+        border-color: var(--tm-line) !important;
+        background: #FFFFFF;
+        box-shadow: 0 4px 14px rgba(47,47,47,0.06);
+    }}
+    [data-testid="stImage"] img {{ border-radius: 12px; }}
     .vendor-label {{
         font-size: 0.7rem;
-        color: #6B5B4E;
+        color: var(--tm-muted);
         text-transform: uppercase;
-        letter-spacing: 0.03em;
+        letter-spacing: 0.06em;
+        font-weight: 600;
     }}
     .price-tag {{
         font-weight: 700;
-        color: #A47148;
+        color: var(--tm-ink);
         font-size: 1.25rem;
         line-height: 2.6rem;
     }}
-    .footer-note {{
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: center;
-        gap: 0.5rem 1.5rem;
-        margin-top: 2rem;
-        padding-top: 1rem;
-        border-top: 1px solid #E2D4C4;
-        font-size: 0.75rem;
-        color: #6B5B4E;
-    }}
-    [data-testid="stVerticalBlockBorderWrapper"] {{
-        border-radius: 1.2rem;
-    }}
-    .badge-auth {{
+    [data-testid="stTab"] p {{ font-weight: 600; }}
+
+    /* Badges */
+    .badge-auth, .badge-verified, .badge-withdrawn {{
         display: inline-block;
-        background: #E6EEE6;
-        color: #2F4A31;
-        border: 1px solid #B9CDB9;
-        padding: 0.15rem 0.5rem;
-        border-radius: 999px;
-        font-size: 0.72rem;
+        padding: 0.18rem 0.6rem;
+        border-radius: 6px;
+        font-size: 0.7rem;
         font-weight: 600;
     }}
-    .badge-verified {{
-        display: inline-block;
-        background: #F6EADB;
-        color: #5E3A2B;
-        border: 1px solid #D9C5A7;
-        padding: 0.15rem 0.5rem;
-        border-radius: 999px;
-        font-size: 0.72rem;
-        font-weight: 600;
-    }}
-    .badge-withdrawn {{
-        display: inline-block;
-        background: #FDECEC;
-        color: #9B1C1C;
-        border: 1px solid #F8B4B4;
-        padding: 0.15rem 0.5rem;
-        border-radius: 999px;
-        font-size: 0.72rem;
-        font-weight: 600;
-    }}
-    .stButton > button {{
+    .badge-auth {{ background: #E3F1EE; color: var(--tm-teal-dark); }}
+    .badge-verified {{ background: var(--tm-salmon); color: #6B2A21; }}
+    .badge-withdrawn {{ background: #FDE3DF; color: #B42318; }}
+
+    /* Buttons: coral primary CTA, teal "Add" pills, outlined secondary */
+    .stButton > button, .stFormSubmitButton > button, .stDownloadButton > button {{
         min-height: 44px;
-        border-radius: 12px;
         font-weight: 600;
+        transition: transform 0.08s ease, box-shadow 0.15s ease, background 0.15s ease;
+    }}
+    .stButton > button:active {{ transform: scale(0.98); }}
+    .stButton > button[kind="primary"], .stFormSubmitButton > button[kind="primaryFormSubmit"] {{
+        background: var(--tm-coral);
+        border-color: var(--tm-coral);
+        color: #FFFFFF;
+        box-shadow: 0 8px 18px -8px rgba(254,98,76,0.7);
+    }}
+    .stButton > button[kind="primary"]:hover {{ background: #F24E37; border-color: #F24E37; }}
+    .stButton > button[kind="secondary"] {{ border-color: var(--tm-teal); color: var(--tm-teal); background: #FFFFFF; }}
+    .stButton > button[kind="secondary"]:hover {{ background: #E3F1EE; }}
+    [class*="st-key-add_"] .stButton > button {{ background: var(--tm-teal); border-color: var(--tm-teal); color: #FFFFFF; }}
+    [class*="st-key-add_"] .stButton > button:hover {{ background: var(--tm-teal-dark); }}
+
+    /* Category pills */
+    [data-testid="stButtonGroup"] button {{ border-radius: 999px !important; padding: 0.3rem 1rem; }}
+    [data-testid="stButtonGroup"] button[aria-checked="true"] {{
+        background: var(--tm-teal) !important;
+        border-color: var(--tm-teal) !important;
+        color: #FFFFFF !important;
     }}
     </style>
     """,
@@ -285,14 +396,22 @@ cart_total = sum(item["price"] * item["qty"] for item in st.session_state.cart)
 live_photo_count = len(db.list_approved_visitor_photos())
 st.markdown(
     f"""
+    <div class="tm-topbar">
+        <div class="tm-search">
+            <div class="tm-logo"><b>AL DHAFRA</b><small>HARVEST</small></div>
+            <div class="tm-user">#liwafest · {html.escape(current_user['display_name'])}</div>
+            <span>🔍</span>
+        </div>
+        <div class="tm-cart">🛒<span>{cart_count}</span></div>
+    </div>
     <div class="dhafra-header">
         <div>
             <div class="brand">🌴 Al Dhafra Harvest • #liwafest</div>
             <h2>From the dunes to your door.</h2>
             <p>Real photos from Liwa Festival. Real producers from Al Dhafra.
             Signed in as <b>{html.escape(current_user['display_name'])}</b> ({current_user['role'].upper()}).</p>
+            <div class="hero-badge">📷 {live_photo_count} visitor photo{'s' if live_photo_count != 1 else ''}</div>
         </div>
-        <div class="hero-badge">📷 {live_photo_count} visitor photo{'s' if live_photo_count != 1 else ''}</div>
     </div>
     """,
     unsafe_allow_html=True,
@@ -371,7 +490,7 @@ if active_tab == "🛍️ Market":
             cols = st.columns(grid_cols_count)
             for col, prod in zip(cols, row_products):
                 with col:
-                    with st.container(border=True):
+                    with st.container(border=True, key=f"card_{prod['id']}"):
                         prod_visitor_photos = visitor_photos_by_product[prod["id"]]
 
                         tab_labels = ["Official Photo"]
