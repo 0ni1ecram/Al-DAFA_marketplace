@@ -8,16 +8,27 @@ Deployable directly to Streamlit Community Cloud or Docker/AWS ECS (Blue-Green).
 from __future__ import annotations
 
 import base64
+import hashlib
 import html
 import io
+import os
+import re
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 from PIL import Image
 
-from database import OFFICIAL_CONSENT_STATEMENT, PLATFORM_FEE_RATE, AlDhafraDB
-from seed_data import seed_if_empty
+from database import (
+    MIN_PASSWORD_LENGTH,
+    OFFICIAL_CONSENT_STATEMENT,
+    PLATFORM_FEE_RATE,
+    AlDhafraDB,
+    normalize_email,
+    normalize_phone,
+)
+from otp import OTPError, OTPService, provider_from_config
+from seed_data import DEMO_ACCOUNT_EMAILS, DEMO_PASSWORD, seed_if_empty
 from visual_matcher import VisualMatcher
 
 # ---------------------------------------------------------------------------
@@ -31,15 +42,70 @@ st.set_page_config(
 )
 
 
+def read_config(*names: str) -> dict:
+    """Read settings from environment variables, falling back to Streamlit secrets."""
+    config = {}
+    for name in names:
+        value = os.getenv(name)
+        if not value:
+            try:
+                value = st.secrets.get(name)
+            except Exception:
+                value = None
+        if value:
+            config[name] = str(value)
+    return config
+
+
 @st.cache_resource
 def get_services():
     db = AlDhafraDB()
     matcher = VisualMatcher()
     seed_if_empty(db, matcher)
-    return db, matcher
+    otp_provider = provider_from_config(
+        read_config(
+            "TWILIO_API_KEY",
+            "TWILIO_API_SECRET",
+            "TWILIO_ACCOUNT_SID",
+            "TWILIO_AUTH_TOKEN",
+            "TWILIO_VERIFY_SERVICE_SID",
+        )
+    )
+    return db, matcher, OTPService(db, otp_provider)
 
 
-db, matcher = get_services()
+db, matcher, otp_service = get_services()
+SHOW_DEMO_ACCOUNTS = os.getenv("AL_DHAFRA_DEMO_ACCOUNTS", "1") != "0"
+FESTIVAL_LOCATIONS = [
+    "Liwa Date Souq",
+    "Liwa Honey Pavilion",
+    "Al-Sadu Artisan Tent",
+    "Al Dhafra Main Stage",
+    "Desert Camp Market",
+]
+EMIRATES = ["Abu Dhabi", "Dubai", "Sharjah", "Ajman", "Umm Al Quwain", "Ras Al Khaimah", "Fujairah"]
+PAYMENT_METHODS = ["Apple Pay (UAE)", "Google Pay", "nol Pay", "Hosted Card Field (Stripe Connect / Primer)"]
+MARKET_VIEW, ACCOUNT_VIEW, CART_VIEW = "🛍️ Market", "👤 Account", "🛒 Cart"
+COUNTRY_CODES = {
+    "🇦🇪 +971": "+971",
+    "🇸🇦 +966": "+966",
+    "🇴🇲 +968": "+968",
+    "🇶🇦 +974": "+974",
+    "🇧🇭 +973": "+973",
+    "🇰🇼 +965": "+965",
+    "🇮🇳 +91": "+91",
+    "🇵🇰 +92": "+92",
+    "🇬🇧 +44": "+44",
+    "🇺🇸 +1": "+1",
+}
+
+
+def compose_phone(country_code: str, local: str) -> str:
+    """Join the picked country code with a local number; a full +/00 number typed in wins."""
+    local = re.sub(r"[\s\-().]", "", local or "")
+    if local.startswith(("+", "00")):
+        return local
+    return country_code + local.lstrip("0") if local else ""
 
 
 def flash(message: str) -> None:
@@ -62,16 +128,58 @@ if "cart" not in st.session_state:
 if "active_env" not in st.session_state:
     st.session_state.active_env = "BLUE (v1.0.0 - Stable)"
 if "current_user_id" not in st.session_state:
-    users_list = db.list_users()
-    # Default to the visitor persona for immediate mobile-first experience
-    visitor_default = next((u for u in users_list if u["role"] == "visitor"), users_list[0])
-    st.session_state.current_user_id = visitor_default["id"]
+    st.session_state.current_user_id = None
+if "checkout_step" not in st.session_state:
+    st.session_state.checkout_step = None
 
-current_user = db.get_user(st.session_state.current_user_id)
-if not current_user:
-    users_list = db.list_users()
-    current_user = users_list[0]
-    st.session_state.current_user_id = current_user["id"]
+# Signed-out visitors browse as guests; sharing, photo management and checkout need an account.
+current_user = db.get_user(st.session_state.current_user_id) if st.session_state.current_user_id else None
+if st.session_state.current_user_id and not current_user:
+    st.session_state.current_user_id = None
+
+
+def password_stamp(user: dict) -> str:
+    """Fingerprint of the stored password hash; it changes whenever the password is reset."""
+    return hashlib.sha256((user.get("password_hash") or "").encode()).hexdigest()[:16]
+
+
+def start_session(user: dict) -> None:
+    st.session_state.current_user_id = user["id"]
+    st.session_state.auth_stamp = password_stamp(user)
+
+
+# A password reset signs out every other session of that account on its next rerun.
+if current_user:
+    if "auth_stamp" not in st.session_state:
+        st.session_state.auth_stamp = password_stamp(current_user)
+    elif st.session_state.auth_stamp != password_stamp(current_user):
+        for key in ("current_user_id", "auth_stamp", "checkout", "last_order"):
+            st.session_state.pop(key, None)
+        st.session_state.current_user_id = None
+        st.session_state.checkout_step = None
+        current_user = None
+        flash("Your password was changed, so you've been signed out. Please sign in again.")
+
+
+def go_to(view: str) -> None:
+    st.session_state.active_view = view
+
+
+def open_auth(mode: str) -> None:
+    st.session_state.auth_mode = mode
+    st.session_state.active_view = ACCOUNT_VIEW
+
+
+def sign_in_prompt(action: str) -> None:
+    st.info(f"Sign in or create an account to {action}.")
+    st.button(
+        "Sign in / Create account",
+        type="primary",
+        width="stretch",
+        on_click=go_to,
+        args=(ACCOUNT_VIEW,),
+        key=f"prompt_{action}",
+    )
 
 # ---------------------------------------------------------------------------
 # Mobile-First & Optional Web Desktop Responsive CSS
@@ -116,38 +224,145 @@ st.markdown(
     }}
     [data-testid="stHeader"] {{ background: transparent; }}
 
-    /* Top bar: logo + signed-in search pill + cart bubble */
-    .tm-topbar {{
-        display: flex;
-        align-items: center;
-        gap: 0.6rem;
+    /* Top bar: logo + search field + cart bubble */
+    .st-key-tm_topbar {{
         background: var(--tm-blush);
         margin: 0 {'-1rem' if is_mobile else '-2rem'} 0;
         padding: {'0.9rem 1rem' if is_mobile else '1rem 2rem'};
         border-bottom: 1px solid var(--tm-line);
         border-radius: {'27px 27px 0 0' if is_mobile else '0'};
+        width: calc(100% + {'2rem' if is_mobile else '4rem'}) !important;
+        max-width: none !important;
+        flex-wrap: nowrap;
     }}
-    .tm-search {{
+    .st-key-search_query {{ flex: 1 1 auto; min-width: 0; }}
+    .st-key-search_query [data-baseweb="input"] {{
+        border-radius: 999px;
+        background: #FFFFFF;
+        border: none;
+        box-shadow: 0 2px 8px rgba(47,47,47,0.08);
+    }}
+    .st-key-search_query input {{ background: #FFFFFF; font-size: 0.9rem; }}
+
+    .st-key-tm_signin .stButton button[kind], .st-key-tm_account .stButton button[kind] {{
+        min-height: 42px;
+        height: 42px;
+        padding: 0 1.1rem;
+        border-radius: 999px;
+        border: none;
+        background: var(--tm-teal);
+        color: #FFFFFF;
+        white-space: nowrap;
+        box-shadow: 0 2px 8px rgba(47,47,47,0.08);
+    }}
+    .st-key-tm_signin .stButton button[kind]:hover, .st-key-tm_account .stButton button[kind]:hover {{
+        background: var(--tm-teal-dark);
+        color: #FFFFFF;
+    }}
+    .st-key-tm_account .stButton button[kind] {{
+        width: 42px;
+        padding: 0;
+        border-radius: 50%;
+        font-size: 0.8rem;
+        letter-spacing: 0.04em;
+    }}
+
+    /* Sign-in sheet */
+    .st-key-auth_card {{
+        background: #FFFFFF;
+        border: 1px solid var(--tm-line);
+        border-radius: 28px;
+        box-shadow: 0 18px 40px rgba(47,47,47,0.08);
+        padding: 1.3rem 1.3rem 1.1rem;
+        margin: 0.6rem auto 1rem;
+        max-width: 480px;
+    }}
+    .st-key-auth_top {{ justify-content: space-between; }}
+    .tm-chip {{
+        display: inline-block;
+        background: var(--tm-salmon);
+        color: var(--tm-ink);
+        font-family: var(--tm-serif);
+        font-size: 0.85rem;
+        letter-spacing: 0.12em;
+        padding: 0.4rem 0.85rem;
+    }}
+    .st-key-auth_close .stButton button[kind] {{
+        width: 48px;
+        height: 48px;
+        min-height: 48px;
+        padding: 0;
+        border: none;
+        border-radius: 50%;
+        background: #FFFFFF;
+        color: var(--tm-muted);
+        font-size: 1.1rem;
+        box-shadow: 0 6px 18px rgba(47,47,47,0.14);
+    }}
+    .st-key-auth_close .stButton button[kind]:hover {{ background: var(--tm-blush); color: var(--tm-ink); }}
+    .tm-auth-title {{
+        font-family: var(--tm-serif);
+        font-size: 2.6rem;
+        line-height: 1.05;
+        color: var(--tm-ink);
+        margin: 0.7rem 0 0.35rem;
+    }}
+    .tm-auth-sub {{ color: #3F3B39; font-size: 1rem; margin: 0 0 0.6rem; }}
+    .st-key-auth_card [data-testid="stForm"] {{ border: none; padding: 0; }}
+    .st-key-auth_card [data-baseweb="input"], .st-key-auth_card [data-baseweb="select"] > div {{
+        min-height: 54px;
+        border-radius: 14px;
+        border: 1px solid #DCD3CE;
+        background: #FFFFFF;
+    }}
+    .st-key-auth_card input {{ background: #FFFFFF; font-size: 1rem; }}
+    .st-key-auth_card [data-testid="stTextInputRootElement"] {{ background: #FFFFFF; }}
+    .st-key-auth_card .stSelectbox div {{ background-color: transparent; }}
+    [class*="_phone_row"] {{ flex-wrap: nowrap; }}
+    [class*="_phone_row"] > div:first-child {{ flex: 0 0 122px; min-width: 122px; }}
+    .st-key-auth_card .stFormSubmitButton > button {{
+        min-height: 56px;
+        margin-top: 0.3rem;
+        border-radius: 999px;
+        font-size: 1.05rem;
+    }}
+    .st-key-auth_card .stButton > button[kind="tertiary"] {{
+        min-height: 36px;
+        padding: 0;
+        color: var(--tm-teal);
+        font-weight: 600;
+    }}
+    .st-key-auth_card .stButton > button[kind="tertiary"]:hover {{ color: var(--tm-teal-dark); text-decoration: underline; }}
+    .st-key-auth_links {{ justify-content: space-between; flex-wrap: wrap; }}
+    .tm-fine {{ font-style: italic; color: var(--tm-muted); font-size: 0.8rem; margin: 0.4rem 0 0; }}
+
+    /* Checkout stepper */
+    .tm-steps {{ display: flex; gap: 0.5rem; margin: 0.2rem 0 1rem; }}
+    .tm-steps span {{
         flex: 1;
         display: flex;
         align-items: center;
-        gap: 0.6rem;
-        min-width: 0;
-        background: #FFFFFF;
-        border-radius: 999px;
-        padding: 0.45rem 0.9rem 0.45rem 0.55rem;
-        box-shadow: 0 2px 8px rgba(47,47,47,0.08);
-        font-size: 0.82rem;
+        gap: 0.4rem;
+        padding-bottom: 0.45rem;
+        border-bottom: 3px solid var(--tm-line);
         color: var(--tm-muted);
+        font-size: 0.85rem;
+        font-weight: 600;
     }}
-    .tm-search .tm-user {{ flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+    .tm-steps b {{
+        width: 22px; height: 22px; border-radius: 50%;
+        display: grid; place-items: center;
+        background: var(--tm-line); color: var(--tm-ink); font-size: 0.75rem;
+    }}
+    .tm-steps span.active {{ color: var(--tm-ink); border-bottom-color: var(--tm-coral); }}
+    .tm-steps span.active b {{ background: var(--tm-coral); color: #FFFFFF; }}
+    .tm-steps span.done {{ color: var(--tm-teal); border-bottom-color: var(--tm-teal); }}
+    .tm-steps span.done b {{ background: var(--tm-teal); color: #FFFFFF; }}
     .tm-logo {{
         font-family: var(--tm-serif);
         line-height: 1;
         text-align: center;
         color: var(--tm-ink);
-        border-right: 1px solid var(--tm-line);
-        padding-right: 0.6rem;
         white-space: nowrap;
     }}
     .tm-logo b {{ display: block; font-size: 0.78rem; letter-spacing: 0.14em; font-weight: 400; }}
@@ -342,47 +557,14 @@ with st.sidebar:
         st.session_state.layout_mode = selected_mode
         st.rerun()
 
-    st.markdown("### 👤 Switch Persona (RBAC)")
-    all_users = db.list_users()
-    user_labels = {u["id"]: f"{u['display_name']} [{u['role'].upper()}]" for u in all_users}
-    chosen_uid = st.selectbox(
-        "Active User",
-        options=[u["id"] for u in all_users],
-        format_func=lambda uid: user_labels[uid],
-        index=[u["id"] for u in all_users].index(st.session_state.current_user_id),
-    )
-    if chosen_uid != st.session_state.current_user_id:
-        st.session_state.current_user_id = chosen_uid
-        st.rerun()
+    if current_user:
+        st.markdown(f"### 👤 {current_user['display_name']}")
+        st.caption(f"{current_user['role'].title()} • {current_user['email']}")
+    else:
+        st.markdown("### 👤 Guest")
+        st.button("Sign in / Create account", on_click=go_to, args=(ACCOUNT_VIEW,), key="sidebar_signin")
 
-    with st.expander("➕ Register New Account (WhatsApp OTP / KYC)"):
-        with st.form("register_form", clear_on_submit=True):
-            reg_name = st.text_input("Full Name", placeholder="e.g., Saeed Al Nuaimi")
-            reg_email = st.text_input("Email", placeholder="saeed@example.ae")
-            reg_phone = st.text_input("UAE WhatsApp Phone", placeholder="+971501234567")
-            reg_role = st.selectbox("Role", ["visitor", "vendor"])
-            reg_biz = st.text_input("Business Name (Vendors only)", placeholder="Liwa Oasis Dates")
-            reg_lic = st.text_input("UAE Trade License Ref (Vendors)", placeholder="DED-AD-2026-XXXXX.pdf")
-            submitted_reg = st.form_submit_button("Verify & Create Account", width="stretch")
-            if submitted_reg:
-                if not reg_name or not reg_email:
-                    st.error("Name and email are required.")
-                else:
-                    try:
-                        new_u = db.register_user(
-                            email=reg_email,
-                            phone=reg_phone or "+971500000000",
-                            role=reg_role,
-                            display_name=reg_name,
-                            business_name=reg_biz if reg_role == "vendor" else None,
-                            trade_license_url=reg_lic if reg_role == "vendor" else None,
-                        )
-                        st.session_state.current_user_id = new_u["id"]
-                        flash(f"Account created via {'WhatsApp OTP' if reg_role == 'visitor' else 'Email + KYC'}.")
-                        st.rerun()
-                    except Exception as exc:
-                        st.error(f"Registration failed: {exc}")
-
+    st.caption(f"WhatsApp OTP: **{'Demo (on-screen code)' if otp_service.is_demo else 'Twilio Verify'}**")
     st.caption(f"Visual Engine: **{matcher.backend_name}**")
     st.caption(f"Active Deployment: **{st.session_state.active_env}**")
 
@@ -392,22 +574,41 @@ with st.sidebar:
 cart_count = sum(item["qty"] for item in st.session_state.cart)
 cart_total = sum(item["price"] * item["qty"] for item in st.session_state.cart)
 live_photo_count = len(db.list_approved_visitor_photos())
+with st.container(horizontal=True, vertical_alignment="center", gap="small", key="tm_topbar"):
+    st.markdown(
+        '<div class="tm-logo"><b>AL DHAFRA</b><small>HARVEST</small></div>',
+        unsafe_allow_html=True,
+        width="content",
+    )
+    search_query = st.text_input(
+        "Search",
+        placeholder="Search dates, honey, Sadu, producers…",
+        label_visibility="collapsed",
+        icon="🔍",
+        key="search_query",
+        on_change=go_to,
+        args=(MARKET_VIEW,),
+    ).strip()
+    st.markdown(f'<div class="tm-cart">🛒<span>{cart_count}</span></div>', unsafe_allow_html=True, width="content")
+    if current_user:
+        initials = "".join(w[0] for w in current_user["display_name"].split()[:2]).upper()
+        st.button(initials, key="tm_account", help="My account", on_click=go_to, args=(ACCOUNT_VIEW,))
+    else:
+        st.button("Sign in", key="tm_signin", on_click=open_auth, args=("signin",))
+
+signed_in_line = (
+    f"Signed in as <b>{html.escape(current_user['display_name'])}</b> ({current_user['role'].upper()})."
+    if current_user
+    else "Browsing as a guest. Sign in to share photos and check out."
+)
 st.markdown(
     f"""
-    <div class="tm-topbar">
-        <div class="tm-search">
-            <div class="tm-logo"><b>AL DHAFRA</b><small>HARVEST</small></div>
-            <div class="tm-user">#liwafest · {html.escape(current_user['display_name'])}</div>
-            <span>🔍</span>
-        </div>
-        <div class="tm-cart">🛒<span>{cart_count}</span></div>
-    </div>
     <div class="dhafra-header">
         <div>
             <div class="brand">🌴 Al Dhafra Harvest • #liwafest</div>
             <h2>From the dunes to your door.</h2>
             <p>Real photos from Liwa Festival. Real producers from Al Dhafra.
-            Signed in as <b>{html.escape(current_user['display_name'])}</b> ({current_user['role'].upper()}).</p>
+            {signed_in_line}</p>
             <div class="hero-badge">📷 {live_photo_count} visitor photo{'s' if live_photo_count != 1 else ''}</div>
         </div>
     </div>
@@ -428,17 +629,29 @@ with ctrl_col2:
 
 # Role-based navigation tabs
 # Option values stay stable (count shown via format_func) so the active view survives cart changes.
-nav_options = ["🛍️ Market", "📸 Share", "🖼️ My Photos", "🛒 Cart"]
-if current_user["role"] == "vendor":
+nav_options = [MARKET_VIEW, "📸 Share", "🖼️ My Photos", CART_VIEW]
+user_role = current_user["role"] if current_user else "guest"
+if user_role == "vendor":
     nav_options.insert(1, "🏪 Vendor Hub")
-if current_user["role"] == "admin":
+if user_role == "admin":
     nav_options.insert(1, "🛡️ Admin Ops")
-nav_options.append("📘 Guide")
+nav_options += ["📘 Guide", ACCOUNT_VIEW]
+if st.session_state.get("active_view") not in nav_options:
+    st.session_state.active_view = MARKET_VIEW
+
+
+def nav_label(opt: str) -> str:
+    if opt == CART_VIEW:
+        return f"{opt} ({cart_count})"
+    if opt == ACCOUNT_VIEW and not current_user:
+        return "👤 Sign in"
+    return opt
+
 
 active_tab = st.radio(
     "Navigation",
     nav_options,
-    format_func=lambda opt: f"{opt} ({cart_count})" if opt == "🛒 Cart" else opt,
+    format_func=nav_label,
     horizontal=True,
     label_visibility="collapsed",
     key="active_view",
@@ -453,10 +666,13 @@ if st.session_state.get("flash_message"):
 # ===========================================================================
 if active_tab == "🛍️ Market":
     approved_photos = db.list_approved_visitor_photos()
+    if search_query:
+        matching_ids = {p["id"] for p in db.list_products(search=search_query, active_vendors_only=True)}
+        approved_photos = [ph for ph in approved_photos if ph["matched_product_id"] in matching_ids]
 
     st.markdown("<div class='section-title'>📷 Visitor snapshots from #liwafest</div>", unsafe_allow_html=True)
     if approved_photos:
-        strip_cols = st.columns(2 if is_mobile else min(4, len(approved_photos)))
+        strip_cols = st.columns(2 if is_mobile else 4)
         for idx, ph in enumerate(approved_photos[:4]):
             with strip_cols[idx % len(strip_cols)]:
                 st.image(matcher.base64_to_image(ph["storage_b64"]), width="stretch")
@@ -465,6 +681,8 @@ if active_tab == "🛍️ Market":
                     unsafe_allow_html=True,
                 )
                 st.caption(f"**{ph['product_name'] or 'Festival Item'}** • {ph['festival_location']}")
+    elif search_query:
+        st.caption(f"No visitor photos match “{search_query}” yet.")
     else:
         st.info("No active visitor photos right now. Be the first to share a Liwa Festival moment!")
 
@@ -476,11 +694,25 @@ if active_tab == "🛍️ Market":
         label_visibility="collapsed",
     ) or "All"
 
-    products = db.list_products(status="active", category=category_filter, active_vendors_only=True)
+    products = db.list_products(
+        status="active",
+        category=category_filter,
+        active_vendors_only=True,
+        search=search_query,
+    )
     visitor_photos_by_product = {p["id"]: db.list_approved_visitor_photos(product_id=p["id"]) for p in products}
     products.sort(key=lambda p: -len(visitor_photos_by_product[p["id"]]))
+    if search_query:
+        st.caption(
+            f"{len(products)} result{'s' if len(products) != 1 else ''} for “{search_query}”"
+            + (f" in {category_filter}" if category_filter != "All" else "")
+        )
     if not products:
-        st.warning("No active products found in this category.")
+        st.warning(
+            f"No products match “{search_query}”. Try another word or clear the search."
+            if search_query
+            else "No active products found in this category."
+        )
     else:
         grid_cols_count = 1 if is_mobile else 3
         for start in range(0, len(products), grid_cols_count):
@@ -550,6 +782,18 @@ if active_tab == "🛍️ Market":
 
 
 # ===========================================================================
+# GUEST GATE: SHARING AND PHOTO MANAGEMENT NEED A VERIFIED ACCOUNT
+# ===========================================================================
+elif active_tab == "📸 Share" and not current_user:
+    st.markdown("#### Share Your Liwa Moment (`#liwafest`)")
+    sign_in_prompt("share festival photos")
+
+elif active_tab == "🖼️ My Photos" and not current_user:
+    st.markdown("#### My Contributed Photos & Consent Controls")
+    sign_in_prompt("manage your photos")
+
+
+# ===========================================================================
 # VIEW 2: SHARE YOUR LIWA MOMENT (STEP 1 CONSENT + STEP 2 VISUAL MATCH)
 # ===========================================================================
 elif active_tab == "📸 Share":
@@ -570,16 +814,7 @@ elif active_tab == "📸 Share":
         else st.camera_input("Capture product photo at the festival")
     )
 
-    festival_loc = st.selectbox(
-        "Festival Location Tag",
-        [
-            "Liwa Date Souq",
-            "Liwa Honey Pavilion",
-            "Al-Sadu Artisan Tent",
-            "Al Dhafra Main Stage",
-            "Desert Camp Market",
-        ],
-    )
+    festival_loc = st.selectbox("Festival Location Tag", FESTIVAL_LOCATIONS)
 
     if uploaded is not None:
         pil_img = matcher.decode_image(uploaded.getvalue())
@@ -804,65 +1039,244 @@ elif active_tab == "🏪 Vendor Hub":
 # ===========================================================================
 # VIEW 5: CART & HOSTED-FIELD SPLIT CHECKOUT (PAYMENTS -> PAYOUTS)
 # ===========================================================================
-elif active_tab == "🛒 Cart":
-    st.markdown("#### Cart & Marketplace Split Checkout")
-    if not st.session_state.cart:
-        st.info("Your cart is empty. Browse **🛍️ Market** to add local Al Dhafra products.")
-    else:
-        subtotal = 0.0
-        vendor_preview = {}
-        for idx, item in enumerate(st.session_state.cart):
-            line = item["price"] * item["qty"]
-            subtotal += line
-            vendor_preview[item["vendor_name"]] = vendor_preview.get(item["vendor_name"], 0.0) + line
-            c1, c2, c3 = st.columns([3, 1, 1])
-            c1.markdown(f"**{item['name']}**  \n*{item['vendor_name']}*")
-            c2.markdown(f"{item['qty']} × {item['price']:.0f} AED")
-            if c3.button("✕", key=f"rm_cart_{idx}"):
-                st.session_state.cart.pop(idx)
-                st.rerun()
+elif active_tab == CART_VIEW:
 
-        fee = round(subtotal * PLATFORM_FEE_RATE, 2)
-        st.divider()
-        st.markdown(f"**Total to Pay:** `{subtotal:,.2f} AED`")
-        st.caption(f"Automatic Split at Checkout: Platform Fee (5%) = {fee:.2f} AED • Producer Payouts:")
-        for vname, vgross in vendor_preview.items():
-            st.caption(f"• {vname}: **{vgross * (1 - PLATFORM_FEE_RATE):,.2f} AED** (direct transfer)")
+    def change_qty(idx: int, delta: int) -> None:
+        item = st.session_state.cart[idx]
+        item["qty"] += delta
+        if item["qty"] < 1:
+            st.session_state.cart.pop(idx)
+        if not st.session_state.cart:
+            st.session_state.checkout_step = None
 
-        pay_method = st.selectbox(
-            "Hosted Payment Method (PCI DSS Level 4 — card data never touches platform servers)",
-            ["Apple Pay (UAE)", "Google Pay", "nol Pay", "Hosted Card Field (Stripe Connect / Primer)"],
+    def set_checkout_step(step) -> None:
+        st.session_state.checkout_step = step
+
+    def finish_order() -> None:
+        st.session_state.pop("last_order", None)
+        go_to(MARKET_VIEW)
+
+    def cart_split_preview(items) -> tuple[float, float, dict]:
+        subtotal = sum(i["price"] * i["qty"] for i in items)
+        per_vendor: dict = {}
+        for i in items:
+            per_vendor[i["vendor_name"]] = per_vendor.get(i["vendor_name"], 0.0) + i["price"] * i["qty"]
+        return subtotal, round(subtotal * PLATFORM_FEE_RATE, 2), per_vendor
+
+    def render_order_summary(items) -> float:
+        subtotal, fee, per_vendor = cart_split_preview(items)
+        with st.container(border=True, key="order_summary"):
+            st.markdown("**Order summary**")
+            for i in items:
+                l_col, r_col = st.columns([3, 1])
+                l_col.caption(f"{i['qty']} × {i['name']}")
+                r_col.caption(f"AED {i['price'] * i['qty']:,.2f}")
+            st.divider()
+            l_col, r_col = st.columns([3, 1])
+            l_col.markdown("**Total**")
+            r_col.markdown(f"**AED {subtotal:,.2f}**")
+            st.caption(f"Split at payment: platform fee 5% = AED {fee:,.2f}")
+            for vname, vgross in per_vendor.items():
+                st.caption(f"• {vname}: AED {vgross * (1 - PLATFORM_FEE_RATE):,.2f} (direct transfer)")
+        return subtotal
+
+    step = st.session_state.checkout_step
+    if st.session_state.cart:
+        st.session_state.pop("last_order", None)
+    last_order = st.session_state.get("last_order")
+
+    if last_order:
+        st.markdown("#### Order confirmed")
+        st.success(
+            f"Payment completed! Order **{last_order['order_number']}** • "
+            f"{len(last_order['payouts'])} vendor split transfer(s) dispatched."
         )
-
-        if st.button(f"Pay {subtotal:,.2f} AED Securely", type="primary", width="stretch"):
-            try:
-                result = db.process_split_payment(
-                    buyer_id=current_user["id"],
-                    cart_items=st.session_state.cart,
-                    payment_method=pay_method,
-                )
-            except ValueError as exc:
-                st.error(f"Checkout failed: {exc} Please remove it from your cart and try again.")
+        with st.container(border=True):
+            st.markdown(f"**AED {last_order['total_amount']:,.2f}** paid with {last_order['payment_method']}")
+            st.caption(f"Processor ref: `{last_order['processor_txn_id']}`")
+            d = last_order["delivery"]
+            if d["method"] == "pickup":
+                st.caption(f"📍 Pickup at **{d['pickup_point']}** • We'll WhatsApp {d['phone']} when it's ready.")
             else:
-                st.session_state.cart = []
-                st.session_state.last_order_msg = (
-                    f"Payment completed! Processor Txn: `{result['processor_txn_id']}` • "
-                    f"{len(result['payouts'])} vendor split transfer(s) dispatched."
+                st.caption(f"🚚 Delivery to {d['address']}, {d['area']}, {d['emirate']} • Updates on WhatsApp {d['phone']}.")
+        st.button("Continue shopping", type="primary", width="stretch", on_click=finish_order)
+
+    elif not st.session_state.cart:
+        st.markdown("#### Your Cart")
+        st.info("Your cart is empty. Browse **🛍️ Market** to add local Al Dhafra products.")
+
+    elif step is None:
+        st.markdown("#### Your Cart")
+        for idx, item in enumerate(st.session_state.cart):
+            with st.container(border=True, key=f"cart_line_{item['product_id']}"):
+                c1, c2 = st.columns([3, 2], vertical_alignment="center")
+                c1.markdown(f"**{item['name']}**  \n*{item['vendor_name']}* • AED {item['price']:.0f}")
+                with c2:
+                    q1, q2, q3 = st.columns([1, 1, 1], vertical_alignment="center")
+                    q1.button("−", key=f"dec_{idx}", on_click=change_qty, args=(idx, -1), width="stretch")
+                    q2.markdown(f"<div style='text-align:center;font-weight:600'>{item['qty']}</div>", unsafe_allow_html=True)
+                    q3.button("+", key=f"inc_{idx}", on_click=change_qty, args=(idx, 1), width="stretch")
+        render_order_summary(st.session_state.cart)
+        if current_user:
+            st.button(
+                "Proceed to checkout",
+                type="primary",
+                width="stretch",
+                on_click=set_checkout_step,
+                args=("delivery",),
+            )
+        else:
+            sign_in_prompt("check out")
+
+    elif not current_user:
+        st.session_state.checkout_step = None
+        sign_in_prompt("check out")
+
+    else:
+        steps = [("delivery", "Delivery"), ("payment", "Payment"), ("review", "Review")]
+        current_idx = [k for k, _ in steps].index(step)
+        st.markdown("#### Checkout")
+        st.markdown(
+            "<div class='tm-steps'>"
+            + "".join(
+                f"<span class='{'done' if i < current_idx else 'active' if i == current_idx else ''}'>"
+                f"<b>{i + 1}</b>{label}</span>"
+                for i, (_, label) in enumerate(steps)
+            )
+            + "</div>",
+            unsafe_allow_html=True,
+        )
+        checkout = st.session_state.setdefault("checkout", {})
+
+        if step == "delivery":
+            name = st.text_input("Full name", value=checkout.get("name", current_user["display_name"]))
+            phone = st.text_input("WhatsApp number for order updates", value=checkout.get("phone", current_user["phone"] or ""))
+            method = st.radio(
+                "How would you like to receive your order?",
+                ["delivery", "pickup"],
+                format_func=lambda m: "🚚 Home delivery (UAE)" if m == "delivery" else "📍 Pick up at the festival",
+                index=0 if checkout.get("method", "delivery") == "delivery" else 1,
+                horizontal=True,
+            )
+            if method == "delivery":
+                emirate = st.selectbox(
+                    "Emirate", EMIRATES, index=EMIRATES.index(checkout.get("emirate", "Abu Dhabi"))
                 )
+                area = st.text_input("City / area", value=checkout.get("area", ""), placeholder="e.g., Madinat Zayed")
+                address = st.text_input(
+                    "Street, building & villa/flat",
+                    value=checkout.get("address", ""),
+                    placeholder="e.g., Villa 12, Street 4, Al Dhafra",
+                )
+            else:
+                pickup_point = st.selectbox(
+                    "Pickup point",
+                    FESTIVAL_LOCATIONS,
+                    index=FESTIVAL_LOCATIONS.index(checkout.get("pickup_point", FESTIVAL_LOCATIONS[0])),
+                )
+            notes = st.text_area("Notes for the producer (optional)", value=checkout.get("notes", ""), max_chars=300)
+
+            b1, b2 = st.columns(2)
+            b1.button("← Back to cart", width="stretch", on_click=set_checkout_step, args=(None,))
+            if b2.button("Continue to payment", type="primary", width="stretch"):
+                errors = []
+                if not name.strip():
+                    errors.append("Full name is required.")
+                try:
+                    phone = normalize_phone(phone)
+                except ValueError as exc:
+                    errors.append(str(exc))
+                if method == "delivery" and (not area.strip() or not address.strip()):
+                    errors.append("City/area and street address are required for home delivery.")
+                if errors:
+                    for e in errors:
+                        st.error(e)
+                else:
+                    checkout.update({"name": name.strip(), "phone": phone, "method": method, "notes": notes.strip()})
+                    if method == "delivery":
+                        checkout.update({"emirate": emirate, "area": area.strip(), "address": address.strip()})
+                    else:
+                        checkout["pickup_point"] = pickup_point
+                    st.session_state.checkout_step = "payment"
+                    st.rerun()
+
+        elif step == "payment":
+            pay_method = st.radio(
+                "Payment method",
+                PAYMENT_METHODS,
+                index=PAYMENT_METHODS.index(checkout.get("payment_method", PAYMENT_METHODS[0])),
+            )
+            st.caption("🔒 PCI DSS Level 4 hosted payment — card data never touches platform servers.")
+            b1, b2 = st.columns(2)
+            b1.button("← Back", width="stretch", on_click=set_checkout_step, args=("delivery",))
+            if b2.button("Review order", type="primary", width="stretch"):
+                checkout["payment_method"] = pay_method
+                st.session_state.checkout_step = "review"
                 st.rerun()
 
-    if st.session_state.get("last_order_msg"):
-        st.success(st.session_state.pop("last_order_msg"))
-
-    st.markdown("#### My Order History")
-    orders = db.list_buyer_payments(current_user["id"])
-    if orders:
-        for o in orders:
+        else:
             with st.container(border=True):
-                st.markdown(f"**{o['total_amount']:,.2f} {o['currency']}** • `{o['status'].upper()}` • {o['payment_method']}")
-                st.caption(f"Ref: `{o['processor_txn_id']}` • {o['created_at']}")
-    else:
-        st.caption("No completed orders yet.")
+                st.markdown("**Delivery**")
+                if checkout["method"] == "pickup":
+                    st.caption(f"📍 Pickup at {checkout['pickup_point']} • {checkout['name']} • {checkout['phone']}")
+                else:
+                    st.caption(
+                        f"🚚 {checkout['name']} • {checkout['phone']}  \n"
+                        f"{checkout['address']}, {checkout['area']}, {checkout['emirate']}"
+                    )
+                if checkout.get("notes"):
+                    st.caption(f"Notes: {checkout['notes']}")
+                st.markdown("**Payment**")
+                st.caption(checkout["payment_method"])
+            total = render_order_summary(st.session_state.cart)
+            b1, b2 = st.columns(2)
+            b1.button("← Back", width="stretch", on_click=set_checkout_step, args=("payment",))
+            if b2.button(f"Pay {total:,.2f} AED", type="primary", width="stretch"):
+                delivery = {k: checkout[k] for k in ("name", "phone", "method", "notes") if k in checkout}
+                if checkout["method"] == "pickup":
+                    delivery["pickup_point"] = checkout["pickup_point"]
+                else:
+                    delivery.update({k: checkout[k] for k in ("emirate", "area", "address")})
+                try:
+                    result = db.process_split_payment(
+                        buyer_id=current_user["id"],
+                        cart_items=st.session_state.cart,
+                        payment_method=checkout["payment_method"],
+                        delivery=delivery,
+                    )
+                except ValueError as exc:
+                    st.error(f"Checkout failed: {exc} Please remove it from your cart and try again.")
+                else:
+                    st.session_state.last_order = {
+                        **result,
+                        "payment_method": checkout["payment_method"],
+                        "delivery": delivery,
+                    }
+                    st.session_state.cart = []
+                    st.session_state.checkout_step = None
+                    st.rerun()
+
+    if current_user and step is None:
+        st.markdown("#### My Order History")
+        orders = db.list_buyer_payments(current_user["id"])
+        if orders:
+            for o in orders:
+                with st.container(border=True):
+                    st.markdown(
+                        f"**{o['order_number']}** • {o['total_amount']:,.2f} {o['currency']} • "
+                        f"`{o['status'].upper()}` • {o['payment_method']}"
+                    )
+                    items_line = ", ".join(f"{i['qty']} × {i['name']}" for i in o["line_items"])
+                    st.caption(f"{items_line}  \n{o['created_at']} • Ref: `{o['processor_txn_id']}`")
+                    if o["delivery"]:
+                        d = o["delivery"]
+                        st.caption(
+                            f"📍 Pickup: {d['pickup_point']}"
+                            if d["method"] == "pickup"
+                            else f"🚚 {d['area']}, {d['emirate']}"
+                        )
+        else:
+            st.caption("No completed orders yet.")
 
 
 # ===========================================================================
@@ -934,6 +1348,334 @@ elif active_tab == "🛡️ Admin Ops":
 
 
 # ===========================================================================
+# VIEW 8: ACCOUNT — SIGN IN / SIGN UP WITH WHATSAPP OTP
+# ===========================================================================
+elif active_tab == ACCOUNT_VIEW:
+
+    def sign_out() -> None:
+        st.session_state.current_user_id = None
+        st.session_state.pop("auth_stamp", None)
+        st.session_state.checkout_step = None
+        st.session_state.pop("checkout", None)
+        st.session_state.pop("last_order", None)
+        st.session_state.active_view = MARKET_VIEW
+        flash("Signed out.")
+
+    def cancel_signup() -> None:
+        st.session_state.pop("pending_signup", None)
+
+    def cancel_reset() -> None:
+        st.session_state.pop("pending_reset", None)
+
+    if current_user:
+        st.markdown("#### My Account")
+        with st.container(border=True):
+            st.markdown(f"**{current_user['display_name']}** • {current_user['role'].title()}")
+            st.caption(f"✉️ {current_user['email']}")
+            verified = (
+                "<span class='badge-auth'>✓ WhatsApp verified</span>"
+                if current_user.get("phone_verified_at")
+                else "<span class='badge-withdrawn'>WhatsApp not verified</span>"
+            )
+            st.markdown(f"📱 {html.escape(current_user['phone'] or '—')} {verified}", unsafe_allow_html=True)
+            if current_user["role"] == "vendor":
+                vendor = db.get_vendor_by_user(current_user["id"])
+                if vendor:
+                    status_note = {
+                        "pending": "Pending admin KYC review — your products go live once approved.",
+                        "active": "Active — your products are live in the market.",
+                        "suspended": "Suspended — contact the platform admin.",
+                    }[vendor["status"]]
+                    st.caption(f"🏪 {vendor['business_name']} • {status_note}")
+        st.button("Sign out", width="stretch", on_click=sign_out)
+
+    else:
+        auth_mode = st.session_state.setdefault("auth_mode", "signin")
+
+        def set_auth_mode(mode: str) -> None:
+            st.session_state.auth_mode = mode
+
+        def auth_heading(title: str, subtitle: str) -> None:
+            with st.container(horizontal=True, vertical_alignment="center", key="auth_top"):
+                st.markdown('<span class="tm-chip">AL DHAFRA HARVEST</span>', unsafe_allow_html=True, width="content")
+                st.button("✕", key="auth_close", help="Back to the market", on_click=go_to, args=(MARKET_VIEW,))
+            st.markdown(
+                f'<div class="tm-auth-title">{title}</div><p class="tm-auth-sub">{subtitle}</p>',
+                unsafe_allow_html=True,
+            )
+
+        def phone_row(prefix: str, label: str = "WhatsApp number") -> str:
+            with st.container(horizontal=True, gap="small", key=f"{prefix}_phone_row"):
+                code = st.selectbox(
+                    "Country code", list(COUNTRY_CODES), key=f"{prefix}_cc", label_visibility="collapsed"
+                )
+                local = st.text_input(label, placeholder="50 123 4567", key=f"{prefix}_phone", label_visibility="collapsed")
+            return compose_phone(COUNTRY_CODES[code], local)
+
+        def auth_links(*links: tuple[str, str]) -> None:
+            with st.container(horizontal=True, key="auth_links"):
+                for label, mode in links:
+                    st.button(label, type="tertiary", on_click=set_auth_mode, args=(mode,))
+
+        def fine_print() -> None:
+            st.markdown(
+                '<p class="tm-fine">By continuing you agree to the Al Dhafra Harvest Terms &amp; Privacy Policy '
+                "and to receive verification codes on WhatsApp.</p>",
+                unsafe_allow_html=True,
+            )
+
+        with st.container(key="auth_card"):
+            if auth_mode == "signin":
+                auth_heading("Sign In", "Welcome back. Use your WhatsApp number or email to share photos and check out.")
+                method = (
+                    st.segmented_control(
+                        "Sign in with",
+                        ["WhatsApp", "Email"],
+                        default="WhatsApp",
+                        key="auth_login_method",
+                        label_visibility="collapsed",
+                    )
+                    or "WhatsApp"
+                )
+                with st.form("signin_form", border=False):
+                    if method == "WhatsApp":
+                        login_id = phone_row("signin")
+                    else:
+                        login_id = st.text_input("Email", placeholder="you@example.ae", label_visibility="collapsed")
+                    login_pw = st.text_input("Password", type="password", placeholder="Password", label_visibility="collapsed")
+                    submitted = st.form_submit_button("Sign in", type="primary", width="stretch")
+                if submitted:
+                    try:
+                        user = db.authenticate(login_id, login_pw)
+                    except PermissionError as exc:
+                        st.error(str(exc))
+                    else:
+                        if user:
+                            start_session(user)
+                            flash(f"Welcome back, {user['display_name']}!")
+                            st.rerun()
+                        else:
+                            st.error("Email/number or password is incorrect.")
+                auth_links(("Forgot password?", "reset"), ("New here? Create an account", "signup"))
+                fine_print()
+                if SHOW_DEMO_ACCOUNTS:
+                    with st.expander("Demo accounts"):
+                        st.caption(f"Password for every demo account: `{DEMO_PASSWORD}`")
+                        for u in db.list_users():
+                            if u["email"] in DEMO_ACCOUNT_EMAILS:
+                                st.caption(f"{u['role'].title()} — `{u['email']}` • `{u['phone']}`")
+
+            elif auth_mode == "signup":
+                pending = st.session_state.get("pending_signup")
+                if not pending:
+                    auth_heading("Create Account", "We'll send a 6-digit code to your WhatsApp to get started.")
+                    su_role = (
+                        st.segmented_control(
+                            "Account type",
+                            ["visitor", "vendor"],
+                            format_func=lambda r: "Visitor / shopper" if r == "visitor" else "Vendor / producer",
+                            default="visitor",
+                            key="auth_signup_role",
+                            label_visibility="collapsed",
+                        )
+                        or "visitor"
+                    )
+                    with st.form("signup_form", border=False):
+                        su_name = st.text_input("Full name", placeholder="Full name", label_visibility="collapsed")
+                        su_phone = phone_row("signup")
+                        su_email = st.text_input("Email", placeholder="Email", label_visibility="collapsed")
+                        su_biz = su_lic = ""
+                        if su_role == "vendor":
+                            su_biz = st.text_input(
+                                "Business name", placeholder="Business name, e.g. Liwa Oasis Dates", label_visibility="collapsed"
+                            )
+                            su_lic = st.text_input(
+                                "UAE trade licence ref",
+                                placeholder="UAE trade licence ref (optional)",
+                                label_visibility="collapsed",
+                            )
+                        su_pw = st.text_input(
+                            f"Password (min {MIN_PASSWORD_LENGTH} characters)",
+                            type="password",
+                            placeholder=f"Password (min {MIN_PASSWORD_LENGTH} characters)",
+                            label_visibility="collapsed",
+                        )
+                        su_pw2 = st.text_input(
+                            "Confirm password", type="password", placeholder="Confirm password", label_visibility="collapsed"
+                        )
+                        send_code = st.form_submit_button("Send WhatsApp code", type="primary", width="stretch")
+                    if send_code:
+                        errors = []
+                        if not su_name.strip():
+                            errors.append("Full name is required.")
+                        try:
+                            su_email = normalize_email(su_email)
+                            if db.find_user_by_login(su_email):
+                                errors.append("An account with this email already exists. Sign in instead.")
+                        except ValueError as exc:
+                            errors.append(str(exc))
+                        if su_role == "vendor" and not su_biz.strip():
+                            errors.append("Business name is required for vendor accounts.")
+                        if len(su_pw) < MIN_PASSWORD_LENGTH:
+                            errors.append(f"Password must be at least {MIN_PASSWORD_LENGTH} characters.")
+                        elif su_pw != su_pw2:
+                            errors.append("Passwords don't match.")
+                        if not errors:
+                            try:
+                                started = otp_service.start(su_phone, purpose="signup")
+                            except (ValueError, OTPError) as exc:
+                                errors.append(str(exc))
+                        if errors:
+                            for e in errors:
+                                st.error(e)
+                        else:
+                            st.session_state.pending_signup = {
+                                "challenge_id": started.challenge_id,
+                                "phone": started.phone,
+                                "demo_code": started.demo_code,
+                                "name": su_name.strip(),
+                                "email": su_email,
+                                "role": su_role,
+                                "business_name": su_biz.strip(),
+                                "trade_license": su_lic.strip(),
+                                "password": su_pw,
+                            }
+                            st.rerun()
+                    auth_links(("Already have an account? Sign in", "signin"))
+                    fine_print()
+                else:
+                    auth_heading(
+                        "Enter Code", f"We sent a 6-digit code on WhatsApp to <b>{html.escape(pending['phone'])}</b>."
+                    )
+                    if pending.get("demo_code"):
+                        st.info(
+                            f"Demo mode — WhatsApp delivery isn't configured, so your code is **{pending['demo_code']}**."
+                        )
+                    with st.form("otp_form", border=False):
+                        code = st.text_input(
+                            "Verification code", max_chars=6, placeholder="6-digit code", label_visibility="collapsed"
+                        )
+                        verify = st.form_submit_button("Verify & create account", type="primary", width="stretch")
+                    if verify:
+                        try:
+                            otp_service.verify(pending["challenge_id"], code)
+                            new_user = db.sign_up(
+                                challenge_id=pending["challenge_id"],
+                                email=pending["email"],
+                                role=pending["role"],
+                                display_name=pending["name"],
+                                password=pending["password"],
+                                business_name=pending["business_name"] or None,
+                                trade_license_url=pending["trade_license"] or None,
+                            )
+                        except (OTPError, ValueError, PermissionError) as exc:
+                            st.error(str(exc))
+                        else:
+                            st.session_state.pop("pending_signup")
+                            start_session(new_user)
+                            flash(
+                                "WhatsApp verified — account created."
+                                + (" Your vendor profile is pending admin KYC review." if new_user["role"] == "vendor" else "")
+                            )
+                            st.rerun()
+                    with st.container(horizontal=True, key="auth_links"):
+                        if st.button("Resend code", type="tertiary"):
+                            try:
+                                started = otp_service.start(pending["phone"], purpose="signup")
+                            except (ValueError, OTPError) as exc:
+                                st.error(str(exc))
+                            else:
+                                pending.update({"challenge_id": started.challenge_id, "demo_code": started.demo_code})
+                                st.toast("New code sent on WhatsApp.")
+                                st.rerun()
+                        st.button("Change details", type="tertiary", on_click=cancel_signup)
+
+            else:
+                pending_reset = st.session_state.get("pending_reset")
+                if otp_service.is_demo:
+                    auth_heading("Reset Password", "Forgot your password, or never set one?")
+                    st.info(
+                        "Password reset is turned off in demo mode: on-screen codes would let anyone take over an "
+                        "account. It works once WhatsApp delivery (Twilio Verify) is configured."
+                    )
+                    auth_links(("Back to sign in", "signin"))
+                elif not pending_reset:
+                    auth_heading(
+                        "Reset Password",
+                        "Forgot your password, or never set one? We'll send a code to your WhatsApp to confirm it's you.",
+                    )
+                    with st.form("reset_form", border=False):
+                        rs_phone = phone_row("reset", "Account WhatsApp number")
+                        rs_pw = st.text_input(
+                            f"New password (min {MIN_PASSWORD_LENGTH} characters)",
+                            type="password",
+                            placeholder=f"New password (min {MIN_PASSWORD_LENGTH} characters)",
+                            label_visibility="collapsed",
+                        )
+                        rs_pw2 = st.text_input(
+                            "Confirm new password", type="password", placeholder="Confirm new password", label_visibility="collapsed"
+                        )
+                        send_reset = st.form_submit_button("Send reset code", type="primary", width="stretch")
+                    if send_reset:
+                        started = None
+                        if len(rs_pw) < MIN_PASSWORD_LENGTH:
+                            st.error(f"Password must be at least {MIN_PASSWORD_LENGTH} characters.")
+                        elif rs_pw != rs_pw2:
+                            st.error("Passwords don't match.")
+                        else:
+                            try:
+                                started = otp_service.start(rs_phone, purpose="password_reset")
+                            except (ValueError, OTPError) as exc:
+                                st.error(str(exc))
+                        if started:
+                            st.session_state.pending_reset = {
+                                "challenge_id": started.challenge_id,
+                                "phone": started.phone,
+                                "demo_code": started.demo_code,
+                                "password": rs_pw,
+                            }
+                            st.rerun()
+                    auth_links(("Back to sign in", "signin"))
+                    fine_print()
+                else:
+                    auth_heading(
+                        "Enter Code",
+                        f"We sent a 6-digit code on WhatsApp to <b>{html.escape(pending_reset['phone'])}</b>.",
+                    )
+                    if pending_reset.get("demo_code"):
+                        st.info(
+                            f"Demo mode — WhatsApp delivery isn't configured, so your code is **{pending_reset['demo_code']}**."
+                        )
+                    with st.form("reset_otp_form", border=False):
+                        rs_code = st.text_input(
+                            "WhatsApp code", max_chars=6, placeholder="6-digit code", label_visibility="collapsed"
+                        )
+                        confirm_reset = st.form_submit_button("Verify & set password", type="primary", width="stretch")
+                    if confirm_reset:
+                        try:
+                            otp_service.verify(pending_reset["challenge_id"], rs_code)
+                            user = db.reset_password(pending_reset["challenge_id"], pending_reset["password"])
+                        except (OTPError, ValueError, PermissionError) as exc:
+                            st.error(str(exc))
+                        else:
+                            st.session_state.pop("pending_reset")
+                            start_session(user)
+                            flash(f"Password set — welcome back, {user['display_name']}!")
+                            st.rerun()
+                    with st.container(horizontal=True, key="auth_links"):
+                        if st.button("Send a new code", type="tertiary"):
+                            try:
+                                started = otp_service.start(pending_reset["phone"], purpose="password_reset")
+                            except (ValueError, OTPError) as exc:
+                                st.error(str(exc))
+                            else:
+                                pending_reset.update({"challenge_id": started.challenge_id, "demo_code": started.demo_code})
+                                st.toast("New code sent on WhatsApp.")
+                                st.rerun()
+                        st.button("Use a different number", type="tertiary", on_click=cancel_reset)
+
+
+# ===========================================================================
 # VIEW 7: STEP-BY-STEP ARCHITECTURE & MODELS OF CHOICE
 # ===========================================================================
 elif active_tab == "📘 Guide":
@@ -972,7 +1714,7 @@ elif active_tab == "📘 Guide":
                - Top 3–5 matches route to the vendor with confidence scores, individual/bulk approve & reject, and optional **Auto-Approve (>90%)** with post-hoc removal rights.
             4. **Step 4 — Relational ACID Core, Split Payments & Zero-Downtime Ops (`database.py`)**
                - **Database**: 8-table relational schema (`users`, `vendors`, `products`, `photos`, `authorizations`, `payments`, `payouts`, `audit_events`) with strict foreign keys (`SQLite` locally, drop-in `PostgreSQL/Supabase` in production).
-               - **Auth**: Managed RBAC (`Clerk` / `Supabase Auth` + `Telesign` WhatsApp OTP for visitors, UAE trade license / `uqudo` KYC for vendors).
+               - **Auth**: Managed RBAC (`Clerk` / `Supabase Auth` + `Twilio Verify` WhatsApp OTP at sign-up, UAE trade license / `uqudo` KYC for vendors).
                - **Payments**: Hosted-field PCI DSS Level 4 checkout (`Stripe Connect` / `Primer`) splitting vendor payouts at transaction time.
                - **Deployment**: Blue-Green zero-downtime routing + `pgroll` backward-compatible schema migrations.
             """

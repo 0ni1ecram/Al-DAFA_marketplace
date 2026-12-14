@@ -91,21 +91,45 @@ def _make_visitor_shot(
     return shot.resize((640, 480), Image.Resampling.LANCZOS)
 
 
+DEMO_PASSWORD = "liwafest2026"
+
+
+def ensure_demo_passwords(db: AlDhafraDB) -> None:
+    """Give seeded demo accounts a sign-in password (also backfills databases seeded before passwords)."""
+    for user in db.list_users():
+        if user["email"] in DEMO_ACCOUNT_EMAILS and not user.get("password_hash"):
+            db.set_password(user["id"], DEMO_PASSWORD)
+
+
+DEMO_ACCOUNT_EMAILS = (
+    "amna.visitor@liwa.ae",
+    "farms@aldhafra-dates.ae",
+    "apiary@liwahoney.ae",
+    "crafts@baniyas-sadu.ae",
+    "ops@aldhafra-marketplace.ae",
+)
+
+
 def seed_if_empty(db: AlDhafraDB, matcher: VisualMatcher) -> None:
     """Populate initial demo users, vendors, products, photos, and authorizations once."""
     if db.list_users():
+        ensure_demo_passwords(db)
         return
 
     # 1. Users (Visitor, Vendors, Admin)
     visitor = db.register_user(
         email="amna.visitor@liwa.ae",
         phone="+971501112233",
+        password=DEMO_PASSWORD,
+        phone_verified=True,
         role="visitor",
         display_name="Amna Al Mansoori (Visitor)",
     )
     vendor1_user = db.register_user(
         email="farms@aldhafra-dates.ae",
         phone="+971502223344",
+        password=DEMO_PASSWORD,
+        phone_verified=True,
         role="vendor",
         display_name="Rashid Al Dhaheri",
         business_name="Al Dhafra Heritage Farms",
@@ -114,6 +138,8 @@ def seed_if_empty(db: AlDhafraDB, matcher: VisualMatcher) -> None:
     vendor2_user = db.register_user(
         email="apiary@liwahoney.ae",
         phone="+971503334455",
+        password=DEMO_PASSWORD,
+        phone_verified=True,
         role="vendor",
         display_name="Fatima Al Mazrouei",
         business_name="Liwa Desert Apiary",
@@ -122,6 +148,8 @@ def seed_if_empty(db: AlDhafraDB, matcher: VisualMatcher) -> None:
     vendor3_user = db.register_user(
         email="crafts@baniyas-sadu.ae",
         phone="+971504445566",
+        password=DEMO_PASSWORD,
+        phone_verified=True,
         role="vendor",
         display_name="Mariam Al Qubaisi",
         business_name="Bani Yas Sadu Collective",
@@ -130,6 +158,8 @@ def seed_if_empty(db: AlDhafraDB, matcher: VisualMatcher) -> None:
     admin = db.register_user(
         email="ops@aldhafra-marketplace.ae",
         phone="+971509990000",
+        password=DEMO_PASSWORD,
+        phone_verified=True,
         role="admin",
         display_name="Tariq (Platform Admin)",
     )
