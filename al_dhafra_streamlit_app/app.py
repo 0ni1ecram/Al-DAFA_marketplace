@@ -186,7 +186,7 @@ def finalize_hosted_payment(session_id: str) -> bool:
     owner = bool(current_user) and current_user["id"] == order["buyer_id"]
     st.session_state.last_order = {**order, "delivery": order["delivery"] if owner else None}
     pending = st.session_state.get("stripe_checkout")
-    if owner or (pending and pending["session_id"] == session_id):
+    if pending and pending["session_id"] == session_id:
         st.session_state.cart = []
         st.session_state.checkout_step = None
         st.session_state.pop("stripe_checkout", None)
