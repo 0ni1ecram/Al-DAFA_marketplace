@@ -47,7 +47,21 @@ Without them the app runs in **demo mode**: the code is shown on screen instead 
 
 ### Checkout
 
-Cart → **Proceed to checkout** → 1. Delivery (home delivery in the UAE or pickup at a festival booth) → 2. Payment method → 3. Review → confirmation with an order number (`ADH-XXXXXXXX`). Prices are re-read from the database at payment time and delivery details are saved with the order. **Payment is simulated**: no real charge is made until a payment provider (e.g. Stripe Connect) is integrated.
+Cart → **Proceed to checkout** → 1. Delivery (home delivery in the UAE or pickup at a festival booth) → 2. Payment method → 3. Review → confirmation with an order number (`ADH-XXXXXXXX`). Prices are re-read from the database at payment time and delivery details are saved with the order. Without Stripe configured, **payment is simulated** and no real charge is made.
+
+### Payments (Stripe Checkout)
+
+Set these as Streamlit secrets (or server environment variables) to take real payments:
+
+```toml
+STRIPE_SECRET_KEY = "sk_test_..."   # sk_live_... in production; server-side only, never in HTML/JS
+APP_BASE_URL = "https://your-app.streamlit.app"   # where Stripe sends buyers back; must be https for live keys
+```
+
+- **Pay** creates a pending order priced from the database and a Stripe Checkout Session, then sends the buyer to Stripe's hosted HTTPS page (card, Apple Pay, Google Pay). Card numbers and CVVs are never entered on, sent to, or stored by this app.
+- When the buyer returns (`?stripe_session=cs_...`), the server re-reads the session from Stripe with the secret key and completes the order only if it is `paid` for the exact amount and currency. A forged return link does nothing, and repeating it never creates a second set of payouts. Buyers can also press **I've paid — confirm my order** or **Check payment status** in their order history.
+- Vendor shares (total minus the 5% platform fee) are recorded as `pending` payouts, ready to be sent with Stripe Connect transfers.
+- A half-configured setup (missing `APP_BASE_URL`, a `pk_` key, or a live key with an http address) disables checkout instead of falling back to simulated payments.
 
 ### Tests
 

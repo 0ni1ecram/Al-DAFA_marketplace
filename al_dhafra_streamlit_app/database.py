@@ -995,20 +995,27 @@ class AlDhafraDB:
         currency: str = "AED",
         delivery: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
+        """Simulated instant checkout: a pending payment completed straight away with demo processor refs."""
+        pending = self.create_pending_payment(buyer_id, cart_items, payment_method, currency, delivery)
+        return self.complete_payment(pending["payment_id"], f"pi_ae_{pending['payment_id'][:12]}", simulated=True)
+
+    def create_pending_payment(
+        self,
+        buyer_id: str,
+        cart_items: List[Dict[str, Any]],
+        payment_method: str,
+        currency: str = "AED",
+        delivery: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         """
-        Execute an ACID marketplace checkout:
-        - Never stores card numbers / CVV (hosted-field tokenized processor_txn_id only).
-        - Creates 1 `payments` row + N vendor `payouts` rows (total minus 5% platform fee).
-        - Logs immutable `audit_events` for payment and each vendor payout.
+        Record an order awaiting payment, priced from the catalog (client-side cart prices are never trusted).
+        Never stores card numbers / CVV: the card is entered on the processor's hosted page.
         """
         if not cart_items:
             raise ValueError("Cart is empty.")
 
         payment_id = new_uuid()
-        processor_txn_id = f"pi_ae_{payment_id[:12]}"
         now = utc_now_iso()
-
-        # Re-price every line from the catalog: client-side cart prices/vendors are never trusted.
         priced_items: List[Dict[str, Any]] = []
         with self.connect() as conn:
             for item in cart_items:
@@ -1036,25 +1043,15 @@ class AlDhafraDB:
                     }
                 )
 
-        vendor_totals: Dict[str, float] = {}
-        gross_total = 0.0
-        for item in priced_items:
-            line_total = round(item["price"] * item["qty"], 2)
-            gross_total = round(gross_total + line_total, 2)
-            vid = item["vendor_id"]
-            vendor_totals[vid] = round(vendor_totals.get(vid, 0.0) + line_total, 2)
-
-        platform_fee = round(gross_total * PLATFORM_FEE_RATE, 2)
-        created_payouts: List[Dict[str, Any]] = []
-
-        with self.connect() as conn:
+            gross_total = round(sum(round(i["price"] * i["qty"], 2) for i in priced_items), 2)
+            platform_fee = round(gross_total * PLATFORM_FEE_RATE, 2)
             conn.execute(
                 """
                 INSERT INTO payments (
                     id, buyer_id, total_amount, platform_fee, currency,
                     payment_method, status, processor_txn_id, line_items_json, created_at, delivery_json
                 )
-                VALUES (?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, 'pending', NULL, ?, ?, ?)
                 """,
                 (
                     payment_id,
@@ -1063,7 +1060,6 @@ class AlDhafraDB:
                     platform_fee,
                     currency,
                     payment_method,
-                    processor_txn_id,
                     json.dumps(priced_items),
                     now,
                     json.dumps(delivery) if delivery else None,
@@ -1072,64 +1068,139 @@ class AlDhafraDB:
             self._log_event(
                 conn,
                 buyer_id,
-                "payment_completed",
+                "payment_created",
                 "payment",
                 payment_id,
-                {
-                    "total_amount": gross_total,
-                    "platform_fee": platform_fee,
-                    "currency": currency,
-                    "payment_method": payment_method,
-                    "processor_txn_id": processor_txn_id,
-                },
+                {"total_amount": gross_total, "currency": currency, "payment_method": payment_method},
             )
-
-            # Split payouts across vendors at point of transaction
-            allocated_vendor_sum = 0.0
-            vendor_items = list(vendor_totals.items())
-            for idx, (vid, v_gross) in enumerate(vendor_items):
-                if idx == len(vendor_items) - 1:
-                    # Absorb any 0.01 rounding delta cleanly so reconciliation is exact
-                    v_net = round((gross_total - platform_fee) - allocated_vendor_sum, 2)
-                else:
-                    v_net = round(v_gross * (1.0 - PLATFORM_FEE_RATE), 2)
-                    allocated_vendor_sum = round(allocated_vendor_sum + v_net, 2)
-
-                payout_id = new_uuid()
-                transfer_id = f"tr_ae_{payout_id[:12]}"
-                conn.execute(
-                    """
-                    INSERT INTO payouts (
-                        id, vendor_id, payment_id, amount, status, processor_transfer_id, created_at
-                    )
-                    VALUES (?, ?, ?, ?, 'sent', ?, ?)
-                    """,
-                    (payout_id, vid, payment_id, v_net, transfer_id, now),
-                )
-                self._log_event(
-                    conn,
-                    buyer_id,
-                    "payout_sent",
-                    "payout",
-                    payout_id,
-                    {
-                        "vendor_id": vid,
-                        "payment_id": payment_id,
-                        "amount": v_net,
-                        "processor_transfer_id": transfer_id,
-                    },
-                )
-                created_payouts.append(
-                    {"payout_id": payout_id, "vendor_id": vid, "amount": v_net, "transfer_id": transfer_id}
-                )
 
         return {
             "payment_id": payment_id,
             "order_number": order_number(payment_id),
-            "processor_txn_id": processor_txn_id,
             "total_amount": gross_total,
             "platform_fee": platform_fee,
-            "payouts": created_payouts,
+            "currency": currency,
+            "line_items": priced_items,
+        }
+
+    def set_processor_ref(self, payment_id: str, processor_ref: str) -> None:
+        """Remember the hosted checkout session for a pending payment, so it can be re-checked later."""
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE payments SET processor_txn_id = ? WHERE id = ? AND status = 'pending'",
+                (processor_ref, payment_id),
+            )
+
+    def get_payment(self, payment_id: str) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM payments WHERE id = ?", (payment_id,)).fetchone()
+            if not row:
+                return None
+            d = dict(row)
+            d["line_items"] = json.loads(d["line_items_json"] or "[]")
+            d["delivery"] = json.loads(d["delivery_json"]) if d.get("delivery_json") else None
+            d["order_number"] = order_number(d["id"])
+            d["payouts"] = [
+                dict(r) for r in conn.execute("SELECT * FROM payouts WHERE payment_id = ?", (payment_id,)).fetchall()
+            ]
+        return d
+
+    def complete_payment(self, payment_id: str, processor_txn_id: str, simulated: bool = False) -> Dict[str, Any]:
+        """
+        Mark a pending payment as paid and split it: N vendor `payouts` rows (total minus 5% platform fee).
+        Idempotent: a payment that is already completed is returned unchanged, without new payouts.
+        Simulated payments get demo transfer refs and status 'sent'; real ones are recorded as 'pending'
+        vendor balances until transfers to vendors are wired up.
+        """
+        now = utc_now_iso()
+        with self.connect() as conn:
+            claimed = conn.execute(
+                "UPDATE payments SET status = 'completed', processor_txn_id = ? WHERE id = ? AND status = 'pending'",
+                (processor_txn_id, payment_id),
+            ).rowcount
+            if claimed:
+                pay = conn.execute("SELECT * FROM payments WHERE id = ?", (payment_id,)).fetchone()
+                buyer_id = pay["buyer_id"]
+                gross_total = float(pay["total_amount"])
+                platform_fee = float(pay["platform_fee"])
+                self._log_event(
+                    conn,
+                    buyer_id,
+                    "payment_completed",
+                    "payment",
+                    payment_id,
+                    {
+                        "total_amount": gross_total,
+                        "platform_fee": platform_fee,
+                        "currency": pay["currency"],
+                        "payment_method": pay["payment_method"],
+                        "processor_txn_id": processor_txn_id,
+                    },
+                )
+
+                vendor_totals: Dict[str, float] = {}
+                for item in json.loads(pay["line_items_json"] or "[]"):
+                    vid = item["vendor_id"]
+                    vendor_totals[vid] = round(vendor_totals.get(vid, 0.0) + round(item["price"] * item["qty"], 2), 2)
+
+                # Split payouts across vendors at point of transaction
+                allocated_vendor_sum = 0.0
+                vendor_items = list(vendor_totals.items())
+                for idx, (vid, v_gross) in enumerate(vendor_items):
+                    if idx == len(vendor_items) - 1:
+                        # Absorb any 0.01 rounding delta cleanly so reconciliation is exact
+                        v_net = round((gross_total - platform_fee) - allocated_vendor_sum, 2)
+                    else:
+                        v_net = round(v_gross * (1.0 - PLATFORM_FEE_RATE), 2)
+                        allocated_vendor_sum = round(allocated_vendor_sum + v_net, 2)
+
+                    payout_id = new_uuid()
+                    transfer_id = f"tr_ae_{payout_id[:12]}" if simulated else None
+                    conn.execute(
+                        """
+                        INSERT INTO payouts (
+                            id, vendor_id, payment_id, amount, status, processor_transfer_id, created_at
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (payout_id, vid, payment_id, v_net, "sent" if simulated else "pending", transfer_id, now),
+                    )
+                    self._log_event(
+                        conn,
+                        buyer_id,
+                        "payout_sent" if simulated else "payout_owed",
+                        "payout",
+                        payout_id,
+                        {
+                            "vendor_id": vid,
+                            "payment_id": payment_id,
+                            "amount": v_net,
+                            "processor_transfer_id": transfer_id,
+                        },
+                    )
+
+        pay = self.get_payment(payment_id)
+        if not pay or pay["status"] != "completed":
+            raise ValueError("This order can no longer be paid.")
+        return {
+            "payment_id": payment_id,
+            "buyer_id": pay["buyer_id"],
+            "order_number": pay["order_number"],
+            "processor_txn_id": pay["processor_txn_id"],
+            "total_amount": pay["total_amount"],
+            "platform_fee": pay["platform_fee"],
+            "payment_method": pay["payment_method"],
+            "delivery": pay["delivery"],
+            "payouts": [
+                {
+                    "payout_id": po["id"],
+                    "vendor_id": po["vendor_id"],
+                    "amount": po["amount"],
+                    "transfer_id": po["processor_transfer_id"],
+                    "status": po["status"],
+                }
+                for po in pay["payouts"]
+            ],
         }
 
     def list_buyer_payments(self, buyer_id: str) -> List[Dict[str, Any]]:
@@ -1187,6 +1258,7 @@ class AlDhafraDB:
                        COALESCE(SUM(po.amount), 0) AS vendor_payouts_sum
                 FROM payments pay
                 LEFT JOIN payouts po ON po.payment_id = pay.id
+                WHERE pay.status = 'completed'
                 GROUP BY pay.id
                 ORDER BY pay.created_at DESC
                 """
