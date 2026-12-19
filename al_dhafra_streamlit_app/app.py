@@ -28,6 +28,8 @@ from database import (
     normalize_phone,
 )
 from otp import OTPError, OTPService, provider_from_config
+from payments import STRIPE_PAYMENT_METHOD, PaymentError, confirm_checkout, start_checkout, sync_pending_payments
+from payments import provider_from_config as payment_provider_from_config
 from seed_data import DEMO_ACCOUNT_EMAILS, DEMO_PASSWORD, seed_if_empty
 from visual_matcher import VisualMatcher
 
@@ -71,10 +73,16 @@ def get_services():
             "TWILIO_VERIFY_SERVICE_SID",
         )
     )
-    return db, matcher, OTPService(db, otp_provider)
+    # Fail closed: a half-configured Stripe setup disables checkout instead of falling back to demo payments.
+    try:
+        payment_provider = payment_provider_from_config(read_config("STRIPE_SECRET_KEY", "APP_BASE_URL"))
+        payment_config_error = None
+    except ValueError as exc:
+        payment_provider, payment_config_error = None, str(exc)
+    return db, matcher, OTPService(db, otp_provider), payment_provider, payment_config_error
 
 
-db, matcher, otp_service = get_services()
+db, matcher, otp_service, payment_provider, payment_config_error = get_services()
 SHOW_DEMO_ACCOUNTS = os.getenv("AL_DHAFRA_DEMO_ACCOUNTS", "1") != "0"
 FESTIVAL_LOCATIONS = [
     "Liwa Date Souq",
@@ -163,6 +171,39 @@ if current_user:
 
 def go_to(view: str) -> None:
     st.session_state.active_view = view
+
+
+def finalize_hosted_payment(session_id: str) -> bool:
+    """Complete an order only after Stripe itself confirms the session is paid for the exact amount."""
+    try:
+        order = confirm_checkout(db, payment_provider, session_id)
+    except (PaymentError, ValueError) as exc:
+        st.session_state.payment_error = str(exc)
+        return False
+    if order is None:
+        st.session_state.payment_error = "Stripe hasn't confirmed this payment yet. Finish paying on Stripe's page, then check again."
+        return False
+    owner = bool(current_user) and current_user["id"] == order["buyer_id"]
+    st.session_state.last_order = {**order, "delivery": order["delivery"] if owner else None}
+    pending = st.session_state.get("stripe_checkout")
+    if pending and pending["session_id"] == session_id:
+        st.session_state.cart = []
+        st.session_state.checkout_step = None
+        st.session_state.pop("stripe_checkout", None)
+    return True
+
+
+# Return from Stripe's hosted page. The query string is only a hint: the server re-checks the session with Stripe.
+if st.query_params.get("stripe_cancelled"):
+    st.query_params.clear()
+    st.session_state.active_view = CART_VIEW
+    flash("Payment cancelled. Nothing was charged.")
+elif st.query_params.get("stripe_session"):
+    returned_session = st.query_params.get("stripe_session")
+    st.query_params.clear()
+    st.session_state.active_view = CART_VIEW
+    if payment_provider:
+        finalize_hosted_payment(returned_session)
 
 
 def open_auth(mode: str) -> None:
@@ -999,9 +1040,14 @@ elif active_tab == CART_VIEW:
             st.session_state.cart.pop(idx)
         if not st.session_state.cart:
             st.session_state.checkout_step = None
+        st.session_state.pop("stripe_checkout", None)
 
     def set_checkout_step(step) -> None:
         st.session_state.checkout_step = step
+        st.session_state.pop("stripe_checkout", None)
+
+    def cart_fingerprint() -> list:
+        return [(i["product_id"], i["qty"]) for i in st.session_state.cart]
 
     def finish_order() -> None:
         st.session_state.pop("last_order", None)
@@ -1035,18 +1081,25 @@ elif active_tab == CART_VIEW:
     if st.session_state.cart:
         st.session_state.pop("last_order", None)
     last_order = st.session_state.get("last_order")
+    if st.session_state.get("payment_error"):
+        st.error(st.session_state.pop("payment_error"))
 
     if last_order:
         st.markdown("#### Order confirmed")
-        st.success(
-            f"Payment completed! Order **{last_order['order_number']}** • "
-            f"{len(last_order['payouts'])} vendor split transfer(s) dispatched."
+        n_payouts = len(last_order["payouts"])
+        split_note = (
+            f"{n_payouts} vendor split transfer(s) dispatched."
+            if all(po["status"] == "sent" for po in last_order["payouts"])
+            else f"{n_payouts} vendor share(s) recorded for payout."
         )
+        st.success(f"Payment completed! Order **{last_order['order_number']}** • {split_note}")
         with st.container(border=True):
             st.markdown(f"**AED {last_order['total_amount']:,.2f}** paid with {last_order['payment_method']}")
             st.caption(f"Processor ref: `{last_order['processor_txn_id']}`")
-            d = last_order["delivery"]
-            if d["method"] == "pickup":
+            d = last_order.get("delivery")
+            if not d:
+                st.caption("Sign in to see delivery details in your order history.")
+            elif d["method"] == "pickup":
                 st.caption(f"📍 Pickup at **{d['pickup_point']}** • We'll WhatsApp {d['phone']} when it's ready.")
             else:
                 st.caption(f"🚚 Delivery to {d['address']}, {d['area']}, {d['emirate']} • Updates on WhatsApp {d['phone']}.")
@@ -1152,15 +1205,26 @@ elif active_tab == CART_VIEW:
                     st.rerun()
 
         elif step == "payment":
-            pay_method = st.radio(
-                "Payment method",
-                PAYMENT_METHODS,
-                index=PAYMENT_METHODS.index(checkout.get("payment_method", PAYMENT_METHODS[0])),
-            )
-            st.caption("🔒 PCI DSS Level 4 hosted payment — card data never touches platform servers.")
+            if payment_config_error:
+                st.error(f"Online payment is unavailable: {payment_config_error}")
+                pay_method = None
+            elif payment_provider:
+                pay_method = STRIPE_PAYMENT_METHOD
+                st.markdown("**Payment method**")
+                st.info("💳 Pay by card, Apple Pay or Google Pay on Stripe's secure page.")
+                st.caption("🔒 Card details are entered only on Stripe's HTTPS page and are never seen or stored by this site.")
+            else:
+                pay_method = st.radio(
+                    "Payment method",
+                    PAYMENT_METHODS,
+                    index=PAYMENT_METHODS.index(checkout.get("payment_method", PAYMENT_METHODS[0]))
+                    if checkout.get("payment_method") in PAYMENT_METHODS
+                    else 0,
+                )
+                st.caption("Demo mode: no real charge is made.")
             b1, b2 = st.columns(2)
             b1.button("← Back", width="stretch", on_click=set_checkout_step, args=("delivery",))
-            if b2.button("Review order", type="primary", width="stretch"):
+            if b2.button("Review order", type="primary", width="stretch", disabled=pay_method is None):
                 checkout["payment_method"] = pay_method
                 st.session_state.checkout_step = "review"
                 st.rerun()
@@ -1180,32 +1244,58 @@ elif active_tab == CART_VIEW:
                 st.markdown("**Payment**")
                 st.caption(checkout["payment_method"])
             total = render_order_summary(st.session_state.cart)
+            hosted = st.session_state.get("stripe_checkout")
+            if hosted and hosted["cart"] != cart_fingerprint():
+                st.session_state.pop("stripe_checkout", None)
+                hosted = None
             b1, b2 = st.columns(2)
             b1.button("← Back", width="stretch", on_click=set_checkout_step, args=("payment",))
-            if b2.button(f"Pay {total:,.2f} AED", type="primary", width="stretch"):
+            if hosted:
+                b2.link_button("Continue to secure payment →", hosted["url"], type="primary", width="stretch")
+                st.caption("Stripe's page opens in a new tab. After paying, you'll see your confirmation there, or check it here.")
+                if st.button("I've paid — confirm my order", width="stretch"):
+                    if finalize_hosted_payment(hosted["session_id"]):
+                        st.rerun()
+                    st.error(st.session_state.pop("payment_error"))
+            elif b2.button(f"Pay {total:,.2f} AED", type="primary", width="stretch", disabled=payment_config_error is not None):
                 delivery = {k: checkout[k] for k in ("name", "phone", "method", "notes") if k in checkout}
                 if checkout["method"] == "pickup":
                     delivery["pickup_point"] = checkout["pickup_point"]
                 else:
                     delivery.update({k: checkout[k] for k in ("emirate", "area", "address")})
-                try:
-                    result = db.process_split_payment(
-                        buyer_id=current_user["id"],
-                        cart_items=st.session_state.cart,
-                        payment_method=checkout["payment_method"],
-                        delivery=delivery,
-                    )
-                except ValueError as exc:
-                    st.error(f"Checkout failed: {exc} Please remove it from your cart and try again.")
+                if payment_provider:
+                    try:
+                        started = start_checkout(db, payment_provider, current_user["id"], st.session_state.cart, delivery)
+                    except ValueError as exc:
+                        st.error(f"Checkout failed: {exc} Please remove it from your cart and try again.")
+                    except PaymentError as exc:
+                        st.error(str(exc))
+                    else:
+                        st.session_state.stripe_checkout = {
+                            "session_id": started["session_id"],
+                            "url": started["checkout_url"],
+                            "cart": cart_fingerprint(),
+                        }
+                        st.rerun()
                 else:
-                    st.session_state.last_order = {
-                        **result,
-                        "payment_method": checkout["payment_method"],
-                        "delivery": delivery,
-                    }
-                    st.session_state.cart = []
-                    st.session_state.checkout_step = None
-                    st.rerun()
+                    try:
+                        result = db.process_split_payment(
+                            buyer_id=current_user["id"],
+                            cart_items=st.session_state.cart,
+                            payment_method=checkout["payment_method"],
+                            delivery=delivery,
+                        )
+                    except ValueError as exc:
+                        st.error(f"Checkout failed: {exc} Please remove it from your cart and try again.")
+                    else:
+                        st.session_state.last_order = {
+                            **result,
+                            "payment_method": checkout["payment_method"],
+                            "delivery": delivery,
+                        }
+                        st.session_state.cart = []
+                        st.session_state.checkout_step = None
+                        st.rerun()
 
     if current_user and step is None:
         st.markdown("#### My Order History")
@@ -1219,6 +1309,15 @@ elif active_tab == CART_VIEW:
                     )
                     items_line = ", ".join(f"{i['qty']} × {i['name']}" for i in o["line_items"])
                     st.caption(f"{items_line}  \n{o['created_at']} • Ref: `{o['processor_txn_id']}`")
+                    if (
+                        o["status"] == "pending"
+                        and payment_provider
+                        and (o["processor_txn_id"] or "").startswith("cs_")
+                        and st.button("Check payment status", key=f"check_pay_{o['id']}")
+                    ):
+                        if finalize_hosted_payment(o["processor_txn_id"]):
+                            st.rerun()
+                        st.error(st.session_state.pop("payment_error"))
                     if o["delivery"]:
                         d = o["delivery"]
                         st.caption(
@@ -1254,6 +1353,12 @@ elif active_tab == "🛡️ Admin Ops":
                         st.rerun()
 
     with a_tab2:
+        if payment_provider and st.button("Sync pending payments", help="Ask Stripe about unfinished checkouts"):
+            synced = sync_pending_payments(db, payment_provider)
+            st.info(
+                f"{synced['completed']} paid order(s) completed • {synced['pending']} still unpaid • "
+                f"{synced['failed']} couldn't be checked."
+            )
         rec = db.get_reconciliation_summary()
         m1, m2, m3 = st.columns(3)
         m1.metric("Collected", f"{rec['total_collected']:,.2f} AED")
@@ -1666,7 +1771,7 @@ elif active_tab == "📘 Guide":
             4. **Step 4 — Relational ACID Core, Split Payments & Zero-Downtime Ops (`database.py`)**
                - **Database**: 8-table relational schema (`users`, `vendors`, `products`, `photos`, `authorizations`, `payments`, `payouts`, `audit_events`) with strict foreign keys (`SQLite` locally, drop-in `PostgreSQL/Supabase` in production).
                - **Auth**: Managed RBAC (`Clerk` / `Supabase Auth` + `Twilio Verify` WhatsApp OTP at sign-up, UAE trade license / `uqudo` KYC for vendors).
-               - **Payments**: Hosted-field PCI DSS Level 4 checkout (`Stripe Connect` / `Primer`) splitting vendor payouts at transaction time.
+               - **Payments**: Stripe Checkout hosted payment page (card data never reaches the app), with vendor/platform splits recorded once Stripe confirms payment.
                - **Deployment**: Blue-Green zero-downtime routing + `pgroll` backward-compatible schema migrations.
             """
         )
