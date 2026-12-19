@@ -146,3 +146,11 @@ def test_add_to_cart_and_checkout(app):
     _nav(app).set_value("🛒 Cart").run()
     assert not any("Payment completed" in s.value for s in app.success)
     assert any(b.label == "Proceed to checkout" for b in app.button)
+
+
+def test_approved_visitor_photos_join_product_images(app):
+    assert not any("Visitor snapshots" in m.value for m in app.markdown)
+    assert not any("Browsing as a guest" in m.value for m in app.markdown)
+    assert "Photo 2" in [t.label for t in app.tabs]
+    _sign_in(app, DEMO_ACCOUNT_EMAILS[0])
+    assert any("Signed in as" in m.value for m in app.markdown)

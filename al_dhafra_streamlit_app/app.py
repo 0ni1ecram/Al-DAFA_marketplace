@@ -429,19 +429,6 @@ st.markdown(
         color: var(--tm-ink);
     }}
     .dhafra-header p {{ margin: 0.5rem 0 0; font-size: 0.86rem; color: #31413F; }}
-    .hero-badge {{
-        position: relative;
-        z-index: 1;
-        display: inline-block;
-        margin-top: 0.9rem;
-        background: var(--tm-coral);
-        color: #FFFFFF;
-        padding: 0.5rem 1.1rem;
-        border-radius: 999px;
-        font-weight: 600;
-        font-size: 0.82rem;
-        box-shadow: 0 8px 18px -6px rgba(254,98,76,0.6);
-    }}
 
     /* Role navigation as an underlined category row */
     .st-key-active_view {{ width: 100% !important; border-bottom: 1px solid var(--tm-line); margin-bottom: 0.4rem; }}
@@ -573,7 +560,6 @@ with st.sidebar:
 # ---------------------------------------------------------------------------
 cart_count = sum(item["qty"] for item in st.session_state.cart)
 cart_total = sum(item["price"] * item["qty"] for item in st.session_state.cart)
-live_photo_count = len(db.list_approved_visitor_photos())
 with st.container(horizontal=True, vertical_alignment="center", gap="small", key="tm_topbar"):
     st.markdown(
         '<div class="tm-logo"><b>AL DHAFRA</b><small>HARVEST</small></div>',
@@ -597,19 +583,16 @@ with st.container(horizontal=True, vertical_alignment="center", gap="small", key
         st.button("Sign in", key="tm_signin", on_click=open_auth, args=("signin",))
 
 signed_in_line = (
-    f"Signed in as <b>{html.escape(current_user['display_name'])}</b> ({current_user['role'].upper()})."
+    f"<p>Signed in as <b>{html.escape(current_user['display_name'])}</b> ({current_user['role'].upper()}).</p>"
     if current_user
-    else "Browsing as a guest. Sign in to share photos and check out."
+    else ""
 )
 st.markdown(
     f"""
     <div class="dhafra-header">
         <div>
             <div class="brand">🌴 Al Dhafra Harvest • #liwafest</div>
-            <h2>From the dunes to your door.</h2>
-            <p>Real photos from Liwa Festival. Real producers from Al Dhafra.
-            {signed_in_line}</p>
-            <div class="hero-badge">📷 {live_photo_count} visitor photo{'s' if live_photo_count != 1 else ''}</div>
+            <h2>From the dunes to your door.</h2>{signed_in_line}
         </div>
     </div>
     """,
@@ -662,30 +645,9 @@ if st.session_state.get("flash_message"):
 
 
 # ===========================================================================
-# VIEW 1: MARKETPLACE & APPROVED VISITOR PHOTO STRIP
+# VIEW 1: MARKETPLACE
 # ===========================================================================
 if active_tab == "🛍️ Market":
-    approved_photos = db.list_approved_visitor_photos()
-    if search_query:
-        matching_ids = {p["id"] for p in db.list_products(search=search_query, active_vendors_only=True)}
-        approved_photos = [ph for ph in approved_photos if ph["matched_product_id"] in matching_ids]
-
-    st.markdown("<div class='section-title'>📷 Visitor snapshots from #liwafest</div>", unsafe_allow_html=True)
-    if approved_photos:
-        strip_cols = st.columns(2 if is_mobile else 4)
-        for idx, ph in enumerate(approved_photos[:4]):
-            with strip_cols[idx % len(strip_cols)]:
-                st.image(matcher.base64_to_image(ph["storage_b64"]), width="stretch")
-                st.markdown(
-                    f"<span class='badge-auth'>✓ Authorized & Revocable</span>",
-                    unsafe_allow_html=True,
-                )
-                st.caption(f"**{ph['product_name'] or 'Festival Item'}** • {ph['festival_location']}")
-    elif search_query:
-        st.caption(f"No visitor photos match “{search_query}” yet.")
-    else:
-        st.info("No active visitor photos right now. Be the first to share a Liwa Festival moment!")
-
     st.markdown("<div class='section-title'>🧺 Explore local producers</div>", unsafe_allow_html=True)
     category_filter = st.segmented_control(
         "Category",
@@ -723,26 +685,15 @@ if active_tab == "🛍️ Market":
                     with st.container(border=True, key=f"card_{prod['id']}"):
                         prod_visitor_photos = visitor_photos_by_product[prod["id"]]
 
-                        tab_labels = ["Official Photo"]
-                        if prod_visitor_photos:
-                            tab_labels.append(f"Visitor Photos ({len(prod_visitor_photos)})")
-                        img_tabs = st.tabs(tab_labels)
-
-                        with img_tabs[0]:
-                            if prod["official_image_b64"]:
-                                st.image(
-                                    matcher.base64_to_image(prod["official_image_b64"]),
-                                    width="stretch",
-                                )
-                        if prod_visitor_photos:
-                            with img_tabs[1]:
-                                vph = prod_visitor_photos[0]
-                                st.image(matcher.base64_to_image(vph["storage_b64"]), width="stretch")
-                                st.markdown(
-                                    "<span class='badge-auth'>From a Liwa Festival visitor</span>",
-                                    unsafe_allow_html=True,
-                                )
-                                st.caption(f"Shared by {vph['uploader_name']} • Match {vph['match_confidence']*100:.0f}%")
+                        # Visitor photos join the product's images only after the vendor approves them.
+                        images = [prod["official_image_b64"]] if prod["official_image_b64"] else []
+                        images += [vph["storage_b64"] for vph in prod_visitor_photos]
+                        if len(images) > 1:
+                            for tab, img in zip(st.tabs([f"Photo {i + 1}" for i in range(len(images))]), images):
+                                with tab:
+                                    st.image(matcher.base64_to_image(img), width="stretch")
+                        elif images:
+                            st.image(matcher.base64_to_image(images[0]), width="stretch")
 
                         verified_badge = (
                             "<span class='badge-verified'>✓ Verified Producer</span>"
