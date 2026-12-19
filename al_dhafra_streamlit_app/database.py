@@ -1038,7 +1038,8 @@ class AlDhafraDB:
                         "name": prod["name"],
                         "vendor_id": prod["vendor_id"],
                         "vendor_name": prod["business_name"],
-                        "price": float(prod["price"]),
+                        # Whole fils, so the processor's per-unit charge and our total always agree.
+                        "price": round(float(prod["price"]), 2),
                         "qty": qty,
                     }
                 )

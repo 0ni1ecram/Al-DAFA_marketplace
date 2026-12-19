@@ -132,6 +132,16 @@ def test_hosted_checkout_completes_only_after_stripe_confirms(db, provider, fake
     assert db.get_reconciliation_summary()["balanced"]
 
 
+def test_sub_fils_prices_charge_what_the_order_records(db, provider, fake_stripe):
+    honey = next(p for p in db.list_products(status="active") if "Sidr" in p["name"])
+    with sqlite3.connect(db.db_path) as conn:
+        conn.execute("UPDATE products SET price = 5.125 WHERE id = ?", (honey["id"],))
+    start_checkout(db, provider, _visitor(db)["id"], [{"product_id": honey["id"], "qty": 2}])
+    fake_stripe.pay()
+    order = confirm_checkout(db, provider, SESSION_ID)
+    assert order["total_amount"] * 100 == fake_stripe.sessions[SESSION_ID]["amount_total"]
+
+
 def test_amount_mismatch_is_rejected(db, provider, fake_stripe):
     started = start_checkout(db, provider, _visitor(db)["id"], _cart(db))
     fake_stripe.pay()
