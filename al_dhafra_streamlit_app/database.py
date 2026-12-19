@@ -1106,6 +1106,14 @@ class AlDhafraDB:
             ]
         return d
 
+    def list_pending_hosted_payments(self) -> List[Dict[str, Any]]:
+        """Pending orders that have a hosted checkout session, so their status can be re-checked with the processor."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, processor_txn_id FROM payments WHERE status = 'pending' AND processor_txn_id LIKE 'cs\\_%' ESCAPE '\\'"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     def complete_payment(self, payment_id: str, processor_txn_id: str, simulated: bool = False) -> Dict[str, Any]:
         """
         Mark a pending payment as paid and split it: N vendor `payouts` rows (total minus 5% platform fee).

@@ -59,7 +59,7 @@ APP_BASE_URL = "https://your-app.streamlit.app"   # where Stripe sends buyers ba
 ```
 
 - **Pay** creates a pending order priced from the database and a Stripe Checkout Session, then sends the buyer to Stripe's hosted HTTPS page (card, Apple Pay, Google Pay). Card numbers and CVVs are never entered on, sent to, or stored by this app.
-- When the buyer returns (`?stripe_session=cs_...`), the server re-reads the session from Stripe with the secret key and completes the order only if it is `paid` for the exact amount and currency. A forged return link does nothing, and repeating it never creates a second set of payouts. Buyers can also press **I've paid — confirm my order** or **Check payment status** in their order history.
+- When the buyer returns (`?stripe_session=cs_...`), the server re-reads the session from Stripe with the secret key and completes the order only if it is `paid` for the exact amount and currency. A forged return link does nothing, and repeating it never creates a second set of payouts. Buyers can also press **I've paid — confirm my order** or **Check payment status** in their order history. If a buyer pays and closes the tab, an admin can press **Sync pending payments** (Admin Ops → Reconciliation) to complete every paid order.
 - Vendor shares (total minus the 5% platform fee) are recorded as `pending` payouts, ready to be sent with Stripe Connect transfers.
 - A half-configured setup (missing `APP_BASE_URL`, a `pk_` key, or a live key with an http address) disables checkout instead of falling back to simulated payments.
 

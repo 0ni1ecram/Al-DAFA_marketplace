@@ -139,3 +139,16 @@ def confirm_checkout(db: AlDhafraDB, provider: StripeCheckoutProvider, session_i
     ].lower():
         raise PaymentError("The amount paid doesn't match the order. Contact support with your order number.")
     return db.complete_payment(payment_id, session.get("payment_intent") or session["id"])
+
+
+def sync_pending_payments(db: AlDhafraDB, provider: StripeCheckoutProvider) -> Dict[str, int]:
+    """Ask Stripe about every pending hosted checkout and complete the paid ones (for buyers who never came back)."""
+    counts = {"completed": 0, "pending": 0, "failed": 0}
+    for pay in db.list_pending_hosted_payments():
+        try:
+            order = confirm_checkout(db, provider, pay["processor_txn_id"])
+        except (PaymentError, ValueError):
+            counts["failed"] += 1
+        else:
+            counts["completed" if order else "pending"] += 1
+    return counts

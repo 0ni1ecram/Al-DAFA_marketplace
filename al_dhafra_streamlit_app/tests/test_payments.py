@@ -8,7 +8,14 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 import payments
-from payments import PaymentError, StripeCheckoutProvider, confirm_checkout, provider_from_config, start_checkout
+from payments import (
+    PaymentError,
+    StripeCheckoutProvider,
+    confirm_checkout,
+    provider_from_config,
+    start_checkout,
+    sync_pending_payments,
+)
 
 APP_PATH = str(Path(__file__).resolve().parent.parent / "app.py")
 SESSION_ID = "cs_test_a1B2c3D4e5F6g7H8"
@@ -140,6 +147,15 @@ def test_sub_fils_prices_charge_what_the_order_records(db, provider, fake_stripe
     fake_stripe.pay()
     order = confirm_checkout(db, provider, SESSION_ID)
     assert order["total_amount"] * 100 == fake_stripe.sessions[SESSION_ID]["amount_total"]
+
+
+def test_sync_completes_paid_orders_whose_buyer_never_returned(db, provider, fake_stripe):
+    started = start_checkout(db, provider, _visitor(db)["id"], _cart(db))
+    assert sync_pending_payments(db, provider) == {"completed": 0, "pending": 1, "failed": 0}
+    fake_stripe.pay()
+    assert sync_pending_payments(db, provider) == {"completed": 1, "pending": 0, "failed": 0}
+    assert db.get_payment(started["payment_id"])["status"] == "completed"
+    assert sync_pending_payments(db, provider) == {"completed": 0, "pending": 0, "failed": 0}
 
 
 def test_amount_mismatch_is_rejected(db, provider, fake_stripe):

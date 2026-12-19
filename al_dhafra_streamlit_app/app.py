@@ -28,7 +28,7 @@ from database import (
     normalize_phone,
 )
 from otp import OTPError, OTPService, provider_from_config
-from payments import STRIPE_PAYMENT_METHOD, PaymentError, confirm_checkout, start_checkout
+from payments import STRIPE_PAYMENT_METHOD, PaymentError, confirm_checkout, start_checkout, sync_pending_payments
 from payments import provider_from_config as payment_provider_from_config
 from seed_data import DEMO_ACCOUNT_EMAILS, DEMO_PASSWORD, seed_if_empty
 from visual_matcher import VisualMatcher
@@ -1353,6 +1353,12 @@ elif active_tab == "🛡️ Admin Ops":
                         st.rerun()
 
     with a_tab2:
+        if payment_provider and st.button("Sync pending payments", help="Ask Stripe about unfinished checkouts"):
+            synced = sync_pending_payments(db, payment_provider)
+            st.info(
+                f"{synced['completed']} paid order(s) completed • {synced['pending']} still unpaid • "
+                f"{synced['failed']} couldn't be checked."
+            )
         rec = db.get_reconciliation_summary()
         m1, m2, m3 = st.columns(3)
         m1.metric("Collected", f"{rec['total_collected']:,.2f} AED")
